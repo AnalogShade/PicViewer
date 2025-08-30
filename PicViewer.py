@@ -58,6 +58,9 @@ class PicViewer(TkinterDnD.Tk):
         self.diaporama_intervalle = 2000
         self.bind("<Key>", self.changer_vitesse_diaporama)
 
+        self.random_play = False
+        self.bind("r", self.toggle_random_play)
+
 
 
 
@@ -193,7 +196,16 @@ class PicViewer(TkinterDnD.Tk):
     def play_next_image(self):
         if not self.play_mode or not self.image_list:
             return
-        self.current_index = (self.current_index + 1) % len(self.image_list)
+        if self.random_play:
+            import random
+            if len(self.image_list) > 1:
+                next_index = self.current_index
+                while next_index == self.current_index:
+                    next_index = random.randint(0, len(self.image_list) - 1)
+                self.current_index = next_index
+        else:
+            self.current_index = (self.current_index + 1) % len(self.image_list)
+
         self.charger_image_depuis_index()
         self.after(self.diaporama_intervalle, self.play_next_image)
 
@@ -203,6 +215,12 @@ class PicViewer(TkinterDnD.Tk):
             if 1 <= chiffre <= 9:
                 self.diaporama_intervalle = chiffre * 1000
                 self.title(f"PicViewer — Vitesse : {chiffre} seconde(s) par image")
+
+    def toggle_random_play(self, event=None):
+        self.random_play = not self.random_play
+        mode = "aléatoire" if self.random_play else "séquentiel"
+        self.title(f"PicViewer — Mode {mode}")
+
 
 
 
