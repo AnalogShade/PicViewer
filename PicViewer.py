@@ -55,6 +55,8 @@ class PicViewer(TkinterDnD.Tk):
         self.play_mode = False
         self.bind("<space>", self.toggle_play_mode)
 
+        self.diaporama_intervalle = 2000
+
 
 
     # Centre le texte d’invite
@@ -191,7 +193,7 @@ class PicViewer(TkinterDnD.Tk):
             return
         self.current_index = (self.current_index + 1) % len(self.image_list)
         self.charger_image_depuis_index()
-        self.after(2000, self.play_next_image)
+        self.after(self.diaporama_intervalle, self.play_next_image)
 
 
 if __name__ == "__main__":
