@@ -46,6 +46,14 @@ class PicViewer(TkinterDnD.Tk):
         self.fullscreen = False
         self.bind("<Return>", self.toggle_fullscreen)
 
+        self.image_list = []
+        self.current_index = -1
+
+        self.bind("<Left>", self.afficher_image_précédente)
+        self.bind("<Right>", self.afficher_image_suivante)
+
+
+
     # Centre le texte d’invite
     def center_hint(self, *_):
         w = self.canvas.winfo_width()
@@ -87,6 +95,12 @@ class PicViewer(TkinterDnD.Tk):
         if self.hint_id is not None:
             self.canvas.delete(self.hint_id)
             self.hint_id = None
+                # Créer la liste des images du dossier
+        folder = path.parent
+        extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
+        self.image_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
+        self.current_index = self.image_list.index(path)
+
         # Afficher/redimensionner en fonction de la taille actuelle
         self.render_fit()
 
@@ -137,6 +151,29 @@ class PicViewer(TkinterDnD.Tk):
     def toggle_fullscreen(self, event=None):
         self.fullscreen = not self.fullscreen
         self.attributes("-fullscreen", self.fullscreen)
+
+    def afficher_image_suivante(self, event=None):
+        if not self.image_list:
+            return
+        self.current_index = (self.current_index + 1) % len(self.image_list)
+        self.charger_image_depuis_index()
+
+    def afficher_image_précédente(self, event=None):
+        if not self.image_list:
+            return
+        self.current_index = (self.current_index - 1) % len(self.image_list)
+        self.charger_image_depuis_index()
+
+    def charger_image_depuis_index(self):
+        path = self.image_list[self.current_index]
+        try:
+            img = Image.open(path).convert("RGBA")
+            self.original_image = img
+            self.title(f"PicViewer — {path.name}")
+            self.render_fit()
+        except Exception as e:
+            self.title(f"Erreur : {e}")
+
 
 
 if __name__ == "__main__":
