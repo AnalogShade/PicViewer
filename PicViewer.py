@@ -44,25 +44,22 @@ class PicViewer(TkinterDnD.Tk):
 
         # Gérer le mode plein écran
         self.fullscreen = False
-        self.bind("<Return>", self.toggle_fullscreen)
+        
 
         self.image_list = []
         self.current_index = -1
+        self.play_mode = False
+        self.diaporama_intervalle = 2000
+        self.random_play = False
+        
 
+        #raccourcis clavier
+        self.bind("<Return>", self.toggle_fullscreen)
         self.bind("<Left>", self.afficher_image_précédente)
         self.bind("<Right>", self.afficher_image_suivante)
-
-        self.play_mode = False
         self.bind("<space>", self.toggle_play_mode)
-
-        self.diaporama_intervalle = 2000
         self.bind("<Key>", self.changer_vitesse_diaporama)
-
-        self.random_play = False
         self.bind("r", self.toggle_random_play)
-
-
-
 
     # Centre le texte d’invite
     def center_hint(self, *_):
