@@ -56,6 +56,8 @@ class PicViewer(TkinterDnD.Tk):
         self.bind("<space>", self.toggle_play_mode)
 
         self.diaporama_intervalle = 2000
+        self.bind("<Key>", self.changer_vitesse_diaporama)
+
 
 
 
@@ -194,6 +196,14 @@ class PicViewer(TkinterDnD.Tk):
         self.current_index = (self.current_index + 1) % len(self.image_list)
         self.charger_image_depuis_index()
         self.after(self.diaporama_intervalle, self.play_next_image)
+
+    def changer_vitesse_diaporama(self, event):
+        if event.char.isdigit():
+            chiffre = int(event.char)
+            if 1 <= chiffre <= 9:
+                self.diaporama_intervalle = chiffre * 1000
+                self.title(f"PicViewer — Vitesse : {chiffre} seconde(s) par image")
+
 
 
 if __name__ == "__main__":
