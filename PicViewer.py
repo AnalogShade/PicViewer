@@ -3,6 +3,7 @@
 # bandes noires autour (letterboxing), et ajustement dynamique au redimensionnement.
 
 from tkinterdnd2 import TkinterDnD, DND_FILES
+import random
 import tkinter as tk
 from PIL import Image, ImageTk
 from pathlib import Path
@@ -48,6 +49,7 @@ class PicViewer(TkinterDnD.Tk):
 
         self.image_list = []
         self.current_index = -1
+        self.previous_index = -1
         self.play_mode = False
         self.diaporama_intervalle = 2000
         self.random_play = False
@@ -107,6 +109,8 @@ class PicViewer(TkinterDnD.Tk):
         extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
         self.image_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
         self.current_index = self.image_list.index(path)
+        self.previous_index = (self.current_index - 1) % len(self.image_list)
+
 
         # Afficher/redimensionner en fonction de la taille actuelle
         self.render_fit()
@@ -162,14 +166,35 @@ class PicViewer(TkinterDnD.Tk):
     def afficher_image_suivante(self, event=None):
         if not self.image_list:
             return
-        self.current_index = (self.current_index + 1) % len(self.image_list)
+        self.previous_index = self.current_index
+        self.current_index = self.get_next_index()
         self.charger_image_depuis_index()
 
     def afficher_image_précédente(self, event=None):
         if not self.image_list:
             return
-        self.current_index = (self.current_index - 1) % len(self.image_list)
+        self.current_index = self.get_previous_index()
         self.charger_image_depuis_index()
+
+    def get_next_index(self):
+        if not self.image_list:
+            return 0
+        if self.random_play:
+            return random.randint(0, len(self.image_list) - 1)
+        else:
+            return (self.current_index + 1) % len(self.image_list)
+        
+    def get_previous_index(self):
+        if not self.image_list:
+            return 0
+        if self.previous_index != self.current_index:
+            result = self.previous_index
+        else:
+            result = (self.current_index - 1) % len(self.image_list)
+
+        self.previous_index = result
+        return result
+           
 
     def charger_image_depuis_index(self):
 
@@ -193,18 +218,9 @@ class PicViewer(TkinterDnD.Tk):
     def play_next_image(self):
         if not self.play_mode or not self.image_list:
             return
-        if self.random_play:
-            import random
-            if len(self.image_list) > 1:
-                next_index = self.current_index
-                while next_index == self.current_index:
-                    next_index = random.randint(0, len(self.image_list) - 1)
-                self.current_index = next_index
-        else:
-            self.current_index = (self.current_index + 1) % len(self.image_list)
-
-        self.charger_image_depuis_index()
+        self.afficher_image_suivante()
         self.after(self.diaporama_intervalle, self.play_next_image)
+
 
     def changer_vitesse_diaporama(self, event):
         if event.char.isdigit():
@@ -218,7 +234,7 @@ class PicViewer(TkinterDnD.Tk):
         mode = "aléatoire" if self.random_play else "séquentiel"
         self.title(f"PicViewer — Mode {mode}")
 
-
+    
 
 
 if __name__ == "__main__":
