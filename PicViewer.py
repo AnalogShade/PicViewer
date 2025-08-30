@@ -52,6 +52,9 @@ class PicViewer(TkinterDnD.Tk):
         self.bind("<Left>", self.afficher_image_précédente)
         self.bind("<Right>", self.afficher_image_suivante)
 
+        self.play_mode = False
+        self.bind("<space>", self.toggle_play_mode)
+
 
 
     # Centre le texte d’invite
@@ -165,6 +168,7 @@ class PicViewer(TkinterDnD.Tk):
         self.charger_image_depuis_index()
 
     def charger_image_depuis_index(self):
+
         path = self.image_list[self.current_index]
         try:
             img = Image.open(path).convert("RGBA")
@@ -174,6 +178,20 @@ class PicViewer(TkinterDnD.Tk):
         except Exception as e:
             self.title(f"Erreur : {e}")
 
+    def toggle_play_mode(self, event=None):
+        self.play_mode = not self.play_mode
+        if self.play_mode:
+            self.title("PicViewer — Lecture en cours ▶️")
+            self.play_next_image()
+        else:
+            self.title("PicViewer — Lecture arrêtée ⏹️")
+
+    def play_next_image(self):
+        if not self.play_mode or not self.image_list:
+            return
+        self.current_index = (self.current_index + 1) % len(self.image_list)
+        self.charger_image_depuis_index()
+        self.after(2000, self.play_next_image)
 
 
 if __name__ == "__main__":
