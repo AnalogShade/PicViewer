@@ -53,6 +53,9 @@ class PicViewer(TkinterDnD.Tk):
         self.play_mode = False
         self.diaporama_intervalle = 2000
         self.random_play = False
+        self.sub_list = []
+        self.sub_list_playback = False
+
         
 
         #raccourcis clavier
@@ -62,6 +65,9 @@ class PicViewer(TkinterDnD.Tk):
         self.bind("<space>", self.toggle_play_mode)
         self.bind("<Key>", self.changer_vitesse_diaporama)
         self.bind("r", self.toggle_random_play)
+        self.bind("a", self.add_current_to_sublist)
+        self.bind("l", self.toggle_sublist_playback)
+
 
     # Centre le texte d’invite
     def center_hint(self, *_):
@@ -233,6 +239,39 @@ class PicViewer(TkinterDnD.Tk):
         self.random_play = not self.random_play
         mode = "aléatoire" if self.random_play else "séquentiel"
         self.title(f"PicViewer — Mode {mode}")
+
+    def add_current_to_sublist(self, event=None):
+        if not self.image_list or self.current_index == -1:
+            return
+        current_path = self.image_list[self.current_index]
+        if current_path not in self.sub_list:
+            self.sub_list.append(current_path)
+            self.title(f"PicViewer — Ajouté à la sublist ({len(self.sub_list)} image(s))")
+
+    def toggle_sublist_playback(self, event=None):
+        if not self.sub_list:
+            self.title("PicViewer — Sublist vide")
+            return
+
+        self.sub_list_playback = not self.sub_list_playback
+
+        if self.sub_list_playback:
+            self.image_list = self.sub_list
+            self.current_index = 0
+            self.title("PicViewer — Mode sublist activé 🌟")
+        else:
+            # Recharger les images du dossier actuel
+            if self.original_image:
+                folder = Path(self.image_list[0]).parent
+                extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
+                self.image_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
+                current_path = self.image_list[0]
+                self.current_index = self.image_list.index(current_path)
+                self.title("PicViewer — Mode normal restauré 📂")
+        
+        self.charger_image_depuis_index()
+
+
 
     
 
