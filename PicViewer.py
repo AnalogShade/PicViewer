@@ -7,6 +7,7 @@ import random
 import tkinter as tk
 from PIL import Image, ImageTk
 from pathlib import Path
+from liste import Liste
 
 class PicViewer(TkinterDnD.Tk):
     def __init__(self):
