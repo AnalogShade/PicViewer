@@ -10,13 +10,23 @@ from image import ImageHandler
 class PicViewer(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
+        self.configurer_fenetre()
+        self.creer_canvas()
+        self.afficher_texte_hint()
+        self.configurer_drag_and_drop()
+        self.initialiser_variables()
+        self.configurer_raccourcis()
+
+    def configurer_fenetre(self):
         self.title("PicViewer — glisse une image ici 🖼️")
         self.minsize(500, 350)
         self.configure(bg="#000")
 
+    def creer_canvas(self):
         self.canvas = tk.Canvas(self, bg="#000", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
 
+    def afficher_texte_hint(self):
         self.hint_id = self.canvas.create_text(
             0, 0,
             text="Glisse une image ici",
@@ -25,17 +35,19 @@ class PicViewer(TkinterDnD.Tk):
             anchor="center"
         )
 
+    def configurer_drag_and_drop(self):
         self.canvas.drop_target_register(DND_FILES)
         self.canvas.dnd_bind("<<Drop>>", self.on_drop)
         self.canvas.bind("<Configure>", self.on_resize)
-
         self.after(50, self.center_hint)
+
+    def initialiser_variables(self):
         self.fullscreen = False
         self.image_id = None
-
         self.liste = Liste()
         self.image = ImageHandler()
 
+    def configurer_raccourcis(self):
         self.bind("<Return>", self.toggle_fullscreen)
         self.bind("<Left>", self.afficher_image_précédente)
         self.bind("<Right>", self.afficher_image_suivante)
