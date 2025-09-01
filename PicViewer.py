@@ -41,7 +41,6 @@ class PicViewer(TkinterDnD.Tk):
         h = self.canvas.winfo_height()
         self.canvas.coords(self.hint_id, w / 2, h / 2)
         
-
     def configurer_drag_and_drop(self):
         self.canvas.drop_target_register(DND_FILES)
         self.canvas.dnd_bind("<<Drop>>", self.on_drop)
@@ -64,8 +63,6 @@ class PicViewer(TkinterDnD.Tk):
         self.bind("l", self.toggle_sublist_playback)
         self.canvas.bind("<Double-Button-1>", self.toggle_fullscreen)
         self.bind("<Escape>", self.toggle_fullscreen)
-
-    
 
     def on_drop(self, event):
         if not self.liste.set_path(event.data):
