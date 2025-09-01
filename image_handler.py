@@ -18,3 +18,6 @@ class ImageHandler:
             self.tk = ImageTk.PhotoImage(copie)
             return self.tk
         return None
+    
+    def invert_colors():
+        return None

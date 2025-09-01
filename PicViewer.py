@@ -59,13 +59,19 @@ class PicViewer(TkinterDnD.Tk):
         self.bind("<Right>", self.afficher_image_suivante)
         self.bind("<space>", self.toggle_play_mode)
         self.bind("<Key>", self.changer_vitesse_diaporama)
-        self.bind("r", self.toggle_random_play)
-        self.bind("a", self.add_current_to_sublist)
-        self.bind("l", self.toggle_sublist_playback)
         self.canvas.bind("<Double-Button-1>", self.toggle_fullscreen)
         self.bind("<Escape>", self.toggle_fullscreen)
         self.bind("<plus>", self.accelerer)
         self.bind("<minus>", self.ralentir)
+
+        #gérer les lettres du clavier
+        self.bind("r", self.toggle_random_play)
+        self.bind("R", self.toggle_random_play)
+        self.bind("a", self.add_current_to_sublist)
+        self.bind("A", self.add_current_to_sublist)
+        self.bind("l", self.toggle_sublist_playback)
+        self.bind("L", self.toggle_sublist_playback)
+
 
     def on_drop(self, event):
         if not self.liste.set_path(event.data):

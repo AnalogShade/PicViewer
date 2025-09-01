@@ -2,6 +2,8 @@
 
 import random
 from pathlib import Path
+from urllib.parse import unquote
+from pathlib import Path
 
 
 class Liste:
@@ -19,19 +21,14 @@ class Liste:
  
     #setters
     def set_path(self, raw_path_str):
-        raw = raw_path_str.strip()
-        if raw.startswith("{") and raw.endswith("}"):
-            raw = raw[1:-1]
-        if "}" in raw:
-            path = Path(raw.split("}")[0])
-        else:
-            path = Path(raw.split()[0])
 
-        if not path.exists():
-            parts = raw.split()
-            if parts:
-                path = Path(parts[0])
-        
+        # Nettoyage du drag & drop
+        raw = raw_path_str.strip().strip("{}").replace("file:///", "")
+        raw = unquote(raw)
+
+        # Tu ne coupes rien ici, tu gardes le chemin complet
+        path = Path(raw)
+
         if path.exists():
             self.path = path
             return True
