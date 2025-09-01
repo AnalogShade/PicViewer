@@ -52,6 +52,7 @@ class PicViewer(TkinterDnD.Tk):
         self.image_id = None
         self.liste = Liste()
         self.image = ImageHandler()
+        self.inversion_colors_active = False
 
     def configurer_raccourcis(self):
         self.bind("<Return>", self.toggle_fullscreen)
@@ -71,7 +72,8 @@ class PicViewer(TkinterDnD.Tk):
         self.bind("A", self.add_current_to_sublist)
         self.bind("l", self.toggle_sublist_playback)
         self.bind("L", self.toggle_sublist_playback)
-
+        self.bind("i", self.touche_inverser)
+        self.bind("I", self.touche_inverser)
 
     def on_drop(self, event):
         if not self.liste.set_path(event.data):
@@ -144,6 +146,7 @@ class PicViewer(TkinterDnD.Tk):
         self.liste.previous_index = self.liste.current_index
         self.liste.current_index = self.liste.get_next_index()
         self.charger_image_courante()
+        
 
     def afficher_image_précédente(self, event=None):
         if not self.liste.image_list:
@@ -223,10 +226,17 @@ class PicViewer(TkinterDnD.Tk):
             return
         try:
             self.image.charger(path)
+            if self.inversion_colors_active:
+                self.image.invert_colors()
             self.title(f"PicViewer — {path.name}")
             self.render_fit()
         except Exception as e:
             self.title(f"Erreur : {e}")
+
+    def touche_inverser(self, event=None):
+        self.inversion_colors_active = not self.inversion_colors_active
+        self.image.invert_colors()
+        self.render_fit()
 
 if __name__ == "__main__":
     app = PicViewer()

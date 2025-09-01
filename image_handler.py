@@ -2,6 +2,7 @@
 
 from PIL import Image as PILImage
 from PIL import ImageTk
+from PIL import ImageOps
 
 class ImageHandler:
     def __init__(self):
@@ -19,5 +20,14 @@ class ImageHandler:
             return self.tk
         return None
     
-    def invert_colors():
-        return None
+    def invert_colors(self, event=None):
+        if self.original is not None:
+            img = self.original
+
+            # S'assurer que l'image est en mode RGB (sinon ça crash)
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+
+            img_inversee = ImageOps.invert(img)
+            self.original = img_inversee
+            
