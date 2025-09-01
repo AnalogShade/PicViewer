@@ -5,7 +5,7 @@ import tkinter as tk
 from liste import Liste
 
 from pathlib import Path
-from image import ImageHandler
+from image_handler import ImageHandler
 
 class PicViewer(TkinterDnD.Tk):
     def __init__(self):
@@ -20,11 +20,12 @@ class PicViewer(TkinterDnD.Tk):
     def configurer_fenetre(self):
         self.title("PicViewer — glisse une image ici 🖼️")
         self.minsize(500, 350)
-        self.configure(bg="#000")
+        self.configure(bg="#000")      
 
     def creer_canvas(self):
         self.canvas = tk.Canvas(self, bg="#000", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
+        self.canvas.bind("<Configure>", self.on_resize)
 
     def afficher_texte_hint(self):
         self.hint_id = self.canvas.create_text(
@@ -35,10 +36,15 @@ class PicViewer(TkinterDnD.Tk):
             anchor="center"
         )
 
+    def center_hint(self, *_):
+        w = self.canvas.winfo_width()
+        h = self.canvas.winfo_height()
+        self.canvas.coords(self.hint_id, w / 2, h / 2)
+        
+
     def configurer_drag_and_drop(self):
         self.canvas.drop_target_register(DND_FILES)
         self.canvas.dnd_bind("<<Drop>>", self.on_drop)
-        self.canvas.bind("<Configure>", self.on_resize)
         self.after(50, self.center_hint)
 
     def initialiser_variables(self):
@@ -56,11 +62,10 @@ class PicViewer(TkinterDnD.Tk):
         self.bind("r", self.toggle_random_play)
         self.bind("a", self.add_current_to_sublist)
         self.bind("l", self.toggle_sublist_playback)
+        self.canvas.bind("<Double-Button-1>", self.toggle_fullscreen)
+        self.bind("<Escape>", self.toggle_fullscreen)
 
-    def center_hint(self, *_):
-        w = self.canvas.winfo_width()
-        h = self.canvas.winfo_height()
-        self.canvas.coords(self.hint_id, w / 2, h / 2)
+    
 
     def on_drop(self, event):
         if not self.liste.set_path(event.data):
@@ -96,18 +101,11 @@ class PicViewer(TkinterDnD.Tk):
             self.render_fit()
 
     def render_fit(self):
-        if self.image.original is None:
-            return
-
+        self.canvas.delete(self.image_id)
         cw = max(1, self.canvas.winfo_width())
         ch = max(1, self.canvas.winfo_height())
 
         tk_image = self.image.redimensionner(cw, ch)
-        if not tk_image:
-            return
-
-        if self.image_id is not None:
-            self.canvas.delete(self.image_id)
 
         self.image_id = self.canvas.create_image(
             cw // 2, ch // 2,
@@ -116,6 +114,11 @@ class PicViewer(TkinterDnD.Tk):
         )
 
     def toggle_fullscreen(self, event=None):
+        if event and event.keysym == "Escape":
+            if self.fullscreen:
+                self.fullscreen = False
+                self.attributes("-fullscreen", False)
+            return
         self.fullscreen = not self.fullscreen
         self.attributes("-fullscreen", self.fullscreen)
 
@@ -198,6 +201,7 @@ class PicViewer(TkinterDnD.Tk):
                 self.liste.current_index = self.liste.image_list.index(path)
                 self.title("PicViewer — Mode normal restauré 📂")
                 self.charger_image_courante()
+                
     def charger_image_courante(self):
         path = self.liste.get_current_path()
         if not path:
