@@ -47,6 +47,7 @@ class PicViewer(TkinterDnD.Tk):
         self.after(50, self.center_hint)
 
     def initialiser_variables(self):
+        self.delai_min = 100
         self.fullscreen = False
         self.image_id = None
         self.liste = Liste()
@@ -63,6 +64,8 @@ class PicViewer(TkinterDnD.Tk):
         self.bind("l", self.toggle_sublist_playback)
         self.canvas.bind("<Double-Button-1>", self.toggle_fullscreen)
         self.bind("<Escape>", self.toggle_fullscreen)
+        self.bind("<plus>", self.accelerer)
+        self.bind("<minus>", self.ralentir)
 
     def on_drop(self, event):
         if not self.liste.set_path(event.data):
@@ -155,6 +158,15 @@ class PicViewer(TkinterDnD.Tk):
             return
         self.afficher_image_suivante()
         self.after(self.liste.diaporama_intervalle, self.play_next_image)
+
+    def accelerer(self, event=None):
+        if self.liste.diaporama_intervalle > self.delai_min:
+            self.liste.diaporama_intervalle -= 100
+            print(f"Vitesse augmentée. Nouveau délai : {self.liste.diaporama_intervalle} ms")
+
+    def ralentir(self, event=None):
+        self.liste.diaporama_intervalle += 100
+        print(f"Vitesse diminuée. Nouveau délai : {self.liste.diaporama_intervalle} ms")
 
     def changer_vitesse_diaporama(self, event):
         if event.char.isdigit():
