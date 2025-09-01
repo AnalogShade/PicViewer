@@ -23,7 +23,7 @@ class PicViewer(TkinterDnD.Tk):
         self.configure(bg="#000")      
 
     def creer_canvas(self):
-        self.canvas = tk.Canvas(self, bg="#000", highlightthickness=0)
+        self.canvas = tk.Canvas(self, bg="#000", highlightthickness=0, cursor="none")
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.on_resize)
 
