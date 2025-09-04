@@ -1,50 +1,19 @@
-#PicViewer.py
+#PicDj.py
 
-from tkinterdnd2 import TkinterDnD, DND_FILES
-import tkinter as tk
+from tkinterdnd2 import TkinterDnD
 from liste import Liste
-
+from ui import UI
 from pathlib import Path
 from image_handler import ImageHandler
 
-class PicViewer(TkinterDnD.Tk):
+class PicDj(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
-        self.configurer_fenetre()
-        self.creer_canvas()
-        self.afficher_texte_hint()
-        self.configurer_drag_and_drop()
+        self.ui = UI(self) 
         self.initialiser_variables()
         self.configurer_raccourcis()
-
-    def configurer_fenetre(self):
-        self.title("PicViewer — glisse une image ici 🖼️")
-        self.minsize(500, 350)
-        self.configure(bg="#000")      
-
-    def creer_canvas(self):
-        self.canvas = tk.Canvas(self, bg="#000", highlightthickness=0, cursor="none")
-        self.canvas.pack(fill="both", expand=True)
-        self.canvas.bind("<Configure>", self.on_resize)
-
-    def afficher_texte_hint(self):
-        self.hint_id = self.canvas.create_text(
-            0, 0,
-            text="Glisse une image ici",
-            fill="#888",
-            font=("Segoe UI", 18),
-            anchor="center"
-        )
-
-    def center_hint(self, *_):
-        w = self.canvas.winfo_width()
-        h = self.canvas.winfo_height()
-        self.canvas.coords(self.hint_id, w / 2, h / 2)
         
-    def configurer_drag_and_drop(self):
-        self.canvas.drop_target_register(DND_FILES)
-        self.canvas.dnd_bind("<<Drop>>", self.on_drop)
-        self.after(50, self.center_hint)
+    
 
     def initialiser_variables(self):
         self.delai_min = 100
@@ -77,7 +46,7 @@ class PicViewer(TkinterDnD.Tk):
 
     def on_drop(self, event):
         if not self.liste.set_path(event.data):
-            self.title("PicViewer — fichier introuvable")
+            self.title("PicDj — fichier introuvable")
             return
 
         path = self.liste.path
@@ -85,10 +54,10 @@ class PicViewer(TkinterDnD.Tk):
         try:
             self.image.charger(path)
         except Exception as e:
-            self.title(f"PicViewer — Erreur: {e}")
+            self.title(f"PicDj — Erreur: {e}")
             return
 
-        self.title(f"PicViewer — {path.name}")
+        self.title(f"PicDj — {path.name}")
 
         if self.hint_id is not None:
             self.canvas.delete(self.hint_id)
@@ -134,7 +103,7 @@ class PicViewer(TkinterDnD.Tk):
         path = self.liste.image_list[self.liste.current_index]
         try:
             self.image.charger(path)
-            self.title(f"PicViewer — {path.name}")
+            self.title(f"PicDj — {path.name}")
             self.render_fit()
         except Exception as e:
             self.title(f"Erreur : {e}")
@@ -157,10 +126,10 @@ class PicViewer(TkinterDnD.Tk):
     def toggle_play_mode(self, event=None):
         self.liste.play_mode = not self.liste.play_mode
         if self.liste.play_mode:
-            self.title("PicViewer — Lecture en cours ▶️")
+            self.title("PicDj — Lecture en cours ▶️")
             self.play_next_image()
         else:
-            self.title("PicViewer — Lecture arrêtée ⏹️")
+            self.title("PicDj — Lecture arrêtée ⏹️")
 
     def play_next_image(self):
         if not self.liste.play_mode or not self.liste.image_list:
@@ -182,12 +151,12 @@ class PicViewer(TkinterDnD.Tk):
             chiffre = int(event.char)
             if 1 <= chiffre <= 9:
                 self.liste.diaporama_intervalle = chiffre * 1000
-                self.title(f"PicViewer — Vitesse : {chiffre} seconde(s) par image")
+                self.title(f"PicDj — Vitesse : {chiffre} seconde(s) par image")
 
     def toggle_random_play(self, event=None):
         self.liste.random_play = not self.liste.random_play
         mode = "aléatoire" if self.liste.random_play else "séquentiel"
-        self.title(f"PicViewer — Mode {mode}")
+        self.title(f"PicDj — Mode {mode}")
 
     def add_current_to_sublist(self, event=None):
         if not self.liste.image_list or self.liste.current_index == -1:
@@ -195,11 +164,11 @@ class PicViewer(TkinterDnD.Tk):
         current_path = self.liste.image_list[self.liste.current_index]
         if current_path not in self.liste.sub_list:
             self.liste.sub_list.append(current_path)
-            self.title(f"PicViewer — Ajouté à la sublist ({len(self.liste.sub_list)} image(s))")
+            self.title(f"PicDj — Ajouté à la sublist ({len(self.liste.sub_list)} image(s))")
 
     def toggle_sublist_playback(self, event=None):
         if not self.liste.sub_list:
-            self.title("PicViewer — Sublist vide")
+            self.title("PicDj — Sublist vide")
             return
 
         self.liste.sub_list_playback = not self.liste.sub_list_playback
@@ -207,7 +176,7 @@ class PicViewer(TkinterDnD.Tk):
         if self.liste.sub_list_playback:
             self.liste.image_list = self.liste.sub_list
             self.liste.current_index = 0
-            self.title("PicViewer — Mode sublist activé 🌟")
+            self.title("PicDj — Mode sublist activé 🌟")
             self.charger_image_courante()
         else:
             # Recharger les images du dossier actuel
@@ -217,7 +186,7 @@ class PicViewer(TkinterDnD.Tk):
                 extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
                 self.liste.image_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
                 self.liste.current_index = self.liste.image_list.index(path)
-                self.title("PicViewer — Mode normal restauré 📂")
+                self.title("PicDj — Mode normal restauré 📂")
                 self.charger_image_courante()
                 
     def charger_image_courante(self):
@@ -228,7 +197,7 @@ class PicViewer(TkinterDnD.Tk):
             self.image.charger(path)
             if self.inversion_colors_active:
                 self.image.invert_colors()
-            self.title(f"PicViewer — {path.name}")
+            self.title(f"PicDj — {path.name}")
             self.render_fit()
         except Exception as e:
             self.title(f"Erreur : {e}")
@@ -239,5 +208,5 @@ class PicViewer(TkinterDnD.Tk):
         self.render_fit()
 
 if __name__ == "__main__":
-    app = PicViewer()
+    app = PicDj()
     app.mainloop()
