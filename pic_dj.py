@@ -31,7 +31,7 @@ class PicDj(TkinterDnD.Tk):
         try:
             self.ih.charger(path)
             self.title(f"PicDj — {path.name}")
-            self.render_fit()
+            self.ui.render_fit()
         except Exception as e:
             self.title(f"Erreur : {e}")
 
@@ -47,7 +47,7 @@ class PicDj(TkinterDnD.Tk):
             if self.inversion_colors_active:
                 self.ih.invert_colors()
             self.title(f"PicDj — {path.name}")
-            self.render_fit()
+            self.ui.render_fit()
         except Exception as e:
             self.title(f"Erreur : {e}")
 
