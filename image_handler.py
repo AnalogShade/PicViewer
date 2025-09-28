@@ -21,13 +21,32 @@ class ImageHandler:
         return None
     
     def invert_colors(self, event=None):
-        if self.original is not None:
-            img = self.original
+        # Pas d'image -> rien à faire
+        if self.original is None:
+            return
 
-            # S'assurer que l'image est en mode RGB (sinon ça crash)
-            if img.mode != "RGB":
-                img = img.convert("RGB")
+        img = self.original
 
-            img_inversee = ImageOps.invert(img)
-            self.original = img_inversee
+        # Obtenir une image RGBA (pour conserver l'alpha)
+        if img.mode != "RGBA":
+            rgba = img.convert("RGBA")
+        else:
+            rgba = img
+
+        # Séparer les canaux
+        r, g, b, a = rgba.split()
+
+        # Inverser uniquement les canaux RGB
+        rgb = PILImage.merge("RGB", (r, g, b))
+        inverted_rgb = ImageOps.invert(rgb)
+        r2, g2, b2 = inverted_rgb.split()
+
+        # Remonter en RGBA en réutilisant l'alpha original
+        img_inversee = PILImage.merge("RGBA", (r2, g2, b2, a))
+
+        # Sauvegarder et forcer la régénération de la PhotoImage
+        self.original = img_inversee
+        self.tk = None
+
+
             
