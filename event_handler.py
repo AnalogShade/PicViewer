@@ -8,6 +8,8 @@ class EventHandler:
         self.ui = ui
         self.ih = image_handler
         self.liste = liste
+        self.play_after_id = None
+        self.interrupt_play = False
         self._configurer_drag_and_drop()
 
     def connect_events(self):
@@ -67,12 +69,40 @@ class EventHandler:
             self.play_next_image()
         else:
             self.root.title("PicDj — Lecture arrêtée ⏹️")
+            if self.play_after_id is not None:
+                try:
+                    self.root.after_cancel(self.play_after_id)
+                except Exception:
+                    pass
+                self.play_after_id = None
+
 
     def play_next_image(self):
+        """
+        Avancer à l'image suivante et re-planifier le timer proprement.
+        Annule d'abord tout timer existant pour éviter les doubles.
+        """
+        # Annuler tout timer existant (défensif)
+        if getattr(self, "play_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self.play_after_id)
+            except Exception:
+                pass
+            self.play_after_id = None
+
+        # Si pas de lecture ou pas d'images, rien à faire
         if not self.liste.play_mode or not self.liste.image_list:
             return
-        self.afficher_image_suivante()
-        self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+
+        # Avancer les index
+        self.liste.previous_index = self.liste.current_index
+        self.liste.current_index = self.liste.get_next_index()
+
+        # Afficher l'image via la méthode centrale (PicDj.charger_image_courante)
+        self.root.charger_image_courante()
+
+        # Re-planifier la prochaine image et mémoriser l'id
+        self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
 
     def accelerer(self, event=None):
         if self.liste.diaporama_intervalle > self.root.delai_min:
@@ -104,27 +134,87 @@ class EventHandler:
             self.root.title(f"PicDj — Ajouté à la sublist ({len(self.liste.sub_list)} image(s))")
 
     def toggle_sublist_playback(self, event=None):
+        """
+        Bascule la lecture de la sublist :
+        - si on entre : on remplace image_list par sub_list et on affiche immédiatement ;
+        - si on sort  : on annule tout timer, restaure la liste principale et affiche immédiatement.
+        """
+        # Si la sublist est vide, on avertit et on s'en va
         if not self.liste.sub_list:
             self.root.title("PicDj — Sublist vide")
             return
 
+        # Inverser l'état de lecture de la sublist
         self.liste.sub_list_playback = not self.liste.sub_list_playback
 
+        # --- Entrer dans la sublist
         if self.liste.sub_list_playback:
-            self.liste.image_list = self.liste.sub_list
-            self.liste.current_index = 0
+            # copie de sécurité de la sublist
+            self.liste.image_list = list(self.liste.sub_list)
+
+            # essayer de conserver la même image affichée si elle est dans la sublist
+            current = self.liste.get_current_path()
+            if current and current in self.liste.image_list:
+                self.liste.current_index = self.liste.image_list.index(current)
+            else:
+                self.liste.current_index = 0
+
             self.root.title("PicDj — Mode sublist activé 🌟")
+            # afficher tout de suite
+            self.root.charger_image_courante()
+
+            # si en lecture, annuler ancien timer puis re-planifier proprement
+            if self.liste.play_mode:
+                if getattr(self, "play_after_id", None) is not None:
+                    try:
+                        self.root.after_cancel(self.play_after_id)
+                    except Exception:
+                        pass
+                    self.play_after_id = None
+                self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+
+            return
+
+        # --- Sortir de la sublist : restaurer la liste principale immédiatement
+        # annuler tout timer planifié (évite callbacks résiduels)
+        if getattr(self, "play_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self.play_after_id)
+            except Exception:
+                pass
+            self.play_after_id = None
+
+        # Reconstituer la liste principale à partir du dossier de l'image courante
+        path = self.liste.get_current_path()
+        main_list = []
+        if path:
+            folder = Path(path).parent
+            extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
+            main_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
+
+        # Remplacer image_list par la liste principale
+        self.liste.image_list = main_list
+
+        # Positionner current_index sur la même image si possible, sinon 0 ou -1
+        if path and path in self.liste.image_list:
+            self.liste.current_index = self.liste.image_list.index(path)
+        else:
+            self.liste.current_index = 0 if self.liste.image_list else -1
+
+        # Afficher immédiatement la bonne image principale (si elle existe)
+        if self.liste.current_index != -1:
             self.root.charger_image_courante()
         else:
-            # Recharger les images du dossier actuel
-            path = self.liste.get_current_path()
-            if path:
-                folder = Path(path).parent
-                extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
-                self.liste.image_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
-                self.liste.current_index = self.liste.image_list.index(path)
-                self.root.title("PicDj — Mode normal restauré 📂")
-                self.root.charger_image_courante()
+            self.root.title("PicDj — Mode normal restauré 📂")
+            return
+
+        # Si on est en lecture, re-planifier depuis zéro (compteur réinitialisé)
+        if self.liste.play_mode:
+            self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+
+        self.root.title("PicDj — Mode normal restauré 📂")
+
+
 
     def on_drop(self, event):
         if not self.liste.set_path(event.data):
