@@ -36,6 +36,23 @@ class EventHandler:
         self.root.bind("L", self.toggle_sublist_playback)
         self.root.bind("i", self.touche_inverser)
         self.root.bind("I", self.touche_inverser)
+
+        # support molette souris (Windows/macOS via MouseWheel, Linux via Button-4/5)
+        # Bind à la fois au canvas et globalement (bind_all) pour capturer la molette
+        # même si le focus n'est pas exactement sur le canvas.
+        try:
+            self.ui.canvas.bind("<MouseWheel>", self.on_mouse_wheel)
+            self.root.bind_all("<MouseWheel>", self.on_mouse_wheel)
+        except Exception:
+            pass
+
+        try:
+            self.ui.canvas.bind("<Button-4>", self.on_mouse_wheel)
+            self.ui.canvas.bind("<Button-5>", self.on_mouse_wheel)
+            self.root.bind_all("<Button-4>", self.on_mouse_wheel)
+            self.root.bind_all("<Button-5>", self.on_mouse_wheel)
+        except Exception:
+            pass
         
 
     def _configurer_drag_and_drop(self):
@@ -47,6 +64,44 @@ class EventHandler:
         self.root.inversion_colors_active = not self.root.inversion_colors_active
         self.ih.invert_colors()
         self.ui.render_fit()
+
+    def on_mouse_wheel(self, event):
+        """
+        Change d'image avec la molette :
+        - molette vers le bas  -> image suivante
+        - molette vers le haut -> image précédente
+        Fonctionne sur Windows, macOS et Linux (X11).
+        """
+        try:
+            # 1) Windows / macOS : event.delta (souvent ±120 multiples)
+            delta = getattr(event, "delta", None)
+            if delta is not None and delta != 0:
+                # Normaliser : sur Windows delta positif => wheel up
+                if delta < 0:
+                    self.afficher_image_suivante()
+                else:
+                    self.afficher_image_précédente()
+                return
+
+            # 2) Linux X11 : event.num == 4 (up) / 5 (down)
+            num = getattr(event, "num", None)
+            if num is not None:
+                if num == 5:
+                    self.afficher_image_suivante()
+                elif num == 4:
+                    self.afficher_image_précédente()
+                return
+
+            # 3) Fallback défensif : si on tombe ici, essayer delta signé
+            if delta is not None:
+                if delta < 0:
+                    self.afficher_image_suivante()
+                elif delta > 0:
+                    self.afficher_image_précédente()
+        except Exception:
+            # ne pas faire planter l'application pour un événement inattendu
+            pass
+
 
     def afficher_image_suivante(self, event=None):
         if not self.liste.image_list:
