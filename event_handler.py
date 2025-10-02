@@ -36,6 +36,8 @@ class EventHandler:
         self.root.bind("L", self.toggle_sublist_playback)
         self.root.bind("i", self.touche_inverser)
         self.root.bind("I", self.touche_inverser)
+        self.root.bind("x", self.vider_liste)
+        self.root.bind("X", self.vider_liste)
 
         # support molette souris (Windows/macOS via MouseWheel, Linux via Button-4/5)
         # Bind à la fois au canvas et globalement (bind_all) pour capturer la molette
@@ -272,36 +274,149 @@ class EventHandler:
 
 
     def on_drop(self, event):
+        # tenter d'extraire le path via la logique existante de Liste
         if not self.liste.set_path(event.data):
             self.root.title("PicDj — fichier introuvable")
             return
 
         path = self.liste.path
 
+        # charger l'image via l'ImageHandler (doit remplir self.ih.original)
         try:
             self.ih.charger(path)
         except Exception as e:
             self.root.title(f"PicDj — Erreur: {e}")
             return
 
+        # afficher le nom dans le titre
         self.root.title(f"PicDj — {path.name}")
 
+        # supprimer le hint si présent
         if self.ui.hint_id is not None:
-            self.ui.canvas.delete(self.ui.hint_id)
+            try:
+                self.ui.canvas.delete(self.ui.hint_id)
+            except Exception:
+                pass
             self.ui.hint_id = None
 
+        # reconstruire la liste des images depuis le dossier du fichier déposé
         folder = path.parent
         extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
-        self.liste.image_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
-        self.liste.current_index = self.liste.image_list.index(path)
-        self.liste.previous_index = (self.liste.current_index - 1) % len(self.liste.image_list)
+        self.liste.image_list = sorted(
+            [p for p in folder.iterdir() if p.suffix.lower() in extensions]
+        )
 
-        self.ui.render_fit()
+        # positionner current_index sur le fichier déposé (si présent)
+        try:
+            self.liste.current_index = self.liste.image_list.index(path)
+        except ValueError:
+            # cas improbable : le fichier ne se trouve pas (fallback)
+            self.liste.current_index = 0
+
+        # previous_index cohérent
+        if self.liste.image_list:
+            self.liste.previous_index = (self.liste.current_index - 1) % len(self.liste.image_list)
+        else:
+            self.liste.previous_index = -1
+
+        # Annuler tout timer en cours (éventuel diaporama existant)
+        if getattr(self, "play_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self.play_after_id)
+            except Exception:
+                pass
+            self.play_after_id = None
+
+        # afficher immédiatement l'image courante (celle que tu as déposée)
+        # (PicDj.charger_image_courante / UI.render_fit gèrent l'affichage proprement)
+        try:
+            # si tu veux utiliser la méthode centrale du root (PicDj) :
+            self.root.charger_image_courante()
+        except Exception:
+            # fallback : faire comme avant (charger via ih + render_fit)
+            try:
+                self.ih.charger(path)
+                self.ui.render_fit()
+            except Exception:
+                pass
+
+        # si on est en mode lecture, re-planifier la suite à partir de cette image
+        if self.liste.play_mode:
+            # on planifie un nouveau timer démarrant à zéro (compteur réinitialisé)
+            try:
+                self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+            except Exception:
+                self.play_after_id = None
+
 
     def on_resize(self, event):
         if self.ui.hint_id is not None:
             self.ui._center_hint()
         if self.ih.original is not None:
             self.ui.render_fit()
+
+    def vider_liste(self, event=None):
+        """
+        Vider complètement la liste d'images et réinitialiser l'état
+        pour que le prochain glisser-déposer parte d'une base propre.
+        """
+        # Annuler tout timer en cours
+        if getattr(self, "play_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self.play_after_id)
+            except Exception:
+                pass
+            self.play_after_id = None
+
+        # Vider la liste principale et la sublist
+        try:
+            self.liste.image_list = []
+        except Exception:
+            self.liste.image_list = []
+
+        try:
+            self.liste.sub_list = []
+        except Exception:
+            # si l'attribut n'existe pas, on l'ajoute juste au cas où
+            setattr(self.liste, "sub_list", [])
+
+        # Réinitialiser les indices et le path courant
+        try:
+            self.liste.current_index = -1
+        except Exception:
+            setattr(self.liste, "current_index", -1)
+
+        try:
+            self.liste.previous_index = -1
+        except Exception:
+            setattr(self.liste, "previous_index", -1)
+
+        # Réinitialiser l'objet path (si présent)
+        try:
+            self.liste.path = None
+        except Exception:
+            setattr(self.liste, "path", None)
+
+        # Vider l'image chargée dans l'ImageHandler pour forcer un rendu "vide"
+        try:
+            self.ih.original = None
+        except Exception:
+            pass
+        try:
+            self.ih.tk = None
+        except Exception:
+            pass
+
+        # Mettre le titre et faire le rendu (UI affichera le hint)
+        self.root.title("PicDj — Liste vidée")
+        try:
+            self.ui.render_fit()
+        except Exception:
+            # fallback décent : centrer le hint si disponible
+            try:
+                if getattr(self.ui, "hint_id", None) is not None:
+                    self.ui._center_hint()
+            except Exception:
+                pass
 
     
