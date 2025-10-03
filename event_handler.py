@@ -62,6 +62,24 @@ class EventHandler:
         self.ui.canvas.dnd_bind("<<Drop>>", self.on_drop)
         self.ui.canvas.after(50, self.ui._center_hint)
 
+    def _reset_play_timer(self):
+        """
+        Si la lecture est active, annule le timer courant et le re-planifie
+        à partir de zéro (diaporama_intervalle).
+        """
+        if not self.liste.play_mode:
+            return
+        if getattr(self, "play_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self.play_after_id)
+            except Exception:
+                pass
+            self.play_after_id = None
+        try:
+            self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+        except Exception:
+            self.play_after_id = None
+
     def touche_inverser(self, event=None):
         self.root.inversion_colors_active = not self.root.inversion_colors_active
         self.ih.invert_colors()
@@ -111,13 +129,14 @@ class EventHandler:
         self.liste.previous_index = self.liste.current_index
         self.liste.current_index = self.liste.get_next_index()
         self.root.charger_image_courante()
-        
+        self._reset_play_timer()
 
     def afficher_image_précédente(self, event=None):
         if not self.liste.image_list:
             return
         self.liste.current_index = self.liste.get_previous_index()
         self.root.charger_image_courante()
+        self._reset_play_timer()
 
     def toggle_play_mode(self, event=None):
         self.liste.play_mode = not self.liste.play_mode
