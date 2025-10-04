@@ -25,13 +25,46 @@ class UI:
         self.canvas.pack(fill="both", expand=True)
 
     def _afficher_texte_hint(self):
-        self.hint_id = self.canvas.create_text(
-            0, 0,
-            text="Glisse une image ici",
-            fill="#888",
-            font=("Segoe UI", 18),
-            anchor="center"
-        )
+        """
+        Affiche un texte centré, sur deux lignes, et centré horizontalement.
+        """
+        canvas = self.canvas
+
+        # supprimer ancien hint si présent
+        try:
+            if getattr(self, "hint_id", None) is not None:
+                canvas.delete(self.hint_id)
+                self.hint_id = None
+        except Exception:
+            pass
+
+        # texte principal + sous-texte (séparés par \n)
+        text = "Drag & drop an image here\nPress H to show keyboard shortcuts"
+
+        # coordonnées centrales
+        w = max(1, canvas.winfo_width())
+        h = max(1, canvas.winfo_height())
+        x = w // 2
+        y = h // 2
+
+        # créer le texte centré ; justify="center" permet d'aligner chaque ligne au centre
+        # width optionnel : si tu veux limiter la largeur et forcer un wrap, donne une valeur (ex: int(w*0.6))
+        try:
+            self.hint_id = canvas.create_text(
+                x, y,
+                text=text,
+                anchor="center",
+                justify="center",
+                font=("Segoe UI", 18),
+                fill="#888"
+                # , width=int(w * 0.6)
+            )
+        except Exception:
+            # fallback simple
+            try:
+                self.hint_id = canvas.create_text(10, 10, text=text)
+            except Exception:
+                pass
 
     def _center_hint(self):
         w = self.canvas.winfo_width()
