@@ -59,6 +59,14 @@ class Liste:
         if 0 <= self.current_index < len(self.image_list):
             return self.image_list[self.current_index]
         return None
+    
+    def isEmpty(self) -> bool:
+        """
+        Retourne True si la liste d'images est vide ou inexistante.
+        Méthode utilitaire simple pour centraliser ce test.
+        """
+        imgs = getattr(self, "image_list", None)
+        return not imgs or len(imgs) == 0
 
     
         

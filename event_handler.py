@@ -33,8 +33,8 @@ class EventHandler:
         #gérer les lettres du clavier
         self.root.bind("r", self.toggle_random_play)
         self.root.bind("R", self.toggle_random_play)
-        self.root.bind("a", self.add_current_to_sublist)
-        self.root.bind("A", self.add_current_to_sublist)
+        self.root.bind("a", self.on_press_a)
+        self.root.bind("A", self.on_press_a)
         self.root.bind("l", self.toggle_sublist_playback)
         self.root.bind("L", self.toggle_sublist_playback)
         self.root.bind("i", self.touche_inverser)
@@ -64,6 +64,153 @@ class EventHandler:
         self.ui.canvas.drop_target_register(DND_FILES)
         self.ui.canvas.dnd_bind("<<Drop>>", self.on_drop)
         self.ui.canvas.after(50, self.ui._center_hint)
+
+    def on_press_a(self, event=None):
+        """
+        Dispatcher pour la touche A :
+        - si on est en lecture de la sublist -> supprimer l'élément courant de la sublist
+        - sinon -> ajouter l'élément courant à la sublist
+        """
+        if getattr(self.liste, "sub_list_playback", False):
+            self.remove_current_from_sublist()
+        else:
+            self.add_current_to_sublist()
+
+    def remove_current_from_sublist(self, event=None):
+        """
+        Supprime l'image courante de la sublist (sans toucher au disque),
+        puis affiche immédiatement la suivante dans la sublist. Si la sublist devient vide,
+        on restaure la liste principale proprement.
+        """
+        # sécurité : rien à faire si pas d'images ou index invalide
+        if self.liste.isEmpty() or self.liste.current_index == -1:
+            return
+
+        # snapshot de l'index et du chemin courant (stable même si on modifie les listes)
+        idx = int(self.liste.current_index)
+        try:
+            current_path = self.liste.image_list[idx]
+        except Exception:
+            # fallback si l'index est invalide
+            try:
+                current_path = self.liste.image_list[0]
+                idx = 0
+            except Exception:
+                return
+
+        # retirer du modèle sub_list si présent
+        if getattr(self.liste, "sub_list", None):
+            try:
+                if current_path in self.liste.sub_list:
+                    self.liste.sub_list.remove(current_path)
+            except Exception:
+                pass
+
+        # retirer de la vue image_list (qui, en playback sublist, reflète sub_list)
+        try:
+            if 0 <= idx < len(self.liste.image_list) and self.liste.image_list[idx] == current_path:
+                del self.liste.image_list[idx]
+            else:
+                # tentative défensive : retirer par valeur si présent
+                if current_path in self.liste.image_list:
+                    self.liste.image_list.remove(current_path)
+        except Exception:
+            # si suppression échoue, on tente un nettoyage par valeur
+            try:
+                if current_path in self.liste.image_list:
+                    self.liste.image_list.remove(current_path)
+            except Exception:
+                pass
+
+        # Annuler tout timer courant (évite callbacks sur état obsolète)
+        if getattr(self, "play_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self.play_after_id)
+            except Exception:
+                pass
+            self.play_after_id = None
+
+        # Si la sublist est maintenant vide -> restaurer la liste principale
+        if not getattr(self.liste, "sub_list", None):
+            self.liste.sub_list_playback = False
+
+            # reconstruire la liste principale à partir du dossier du fichier supprimé
+            main_list = []
+            if current_path:
+                try:
+                    folder = Path(current_path).parent
+                    extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
+                    main_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
+                except Exception:
+                    main_list = []
+
+            self.liste.image_list = main_list
+
+            # Si possible, positionner current_index sur le même fichier ; sinon 0/-1
+            if current_path and current_path in self.liste.image_list:
+                self.liste.current_index = self.liste.image_list.index(current_path)
+            else:
+                self.liste.current_index = 0 if self.liste.image_list else -1
+
+            # previous_index cohérent
+            if self.liste.image_list and self.liste.current_index != -1:
+                self.liste.previous_index = (self.liste.current_index - 1) % len(self.liste.image_list)
+            else:
+                self.liste.previous_index = -1
+
+            # afficher l'image ou le hint
+            if self.liste.current_index != -1:
+                self.root.charger_image_courante()
+            else:
+                self.ui.render_fit()
+
+            self.root.title("PicDj — Mode normal restauré 📂")
+
+            # si on était en lecture, re-planifier depuis zéro (compteur réinitialisé)
+            if getattr(self.liste, "play_mode", False):
+                try:
+                    self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+                except Exception:
+                    self.play_after_id = None
+
+            return
+
+        # --- Sinon, il reste des éléments dans la sublist : afficher la suivante immédiatement
+        # déterminer le nouvel index après suppression (si suppression du dernier, wrap à 0)
+        if self.liste.image_list:
+            try:
+                new_idx = idx if idx < len(self.liste.image_list) else 0
+            except Exception:
+                new_idx = 0
+            self.liste.current_index = new_idx
+            # previous_index cohérent
+            try:
+                self.liste.previous_index = (self.liste.current_index - 1) % len(self.liste.image_list)
+            except Exception:
+                self.liste.previous_index = -1
+
+            # afficher l'image suivante immédiatement
+            self.root.charger_image_courante()
+            self.root.title(f"PicDj — Sublist ({len(self.liste.sub_list)} image(s))")
+
+            # si on est en lecture, re-planifier depuis zéro (compteur réinitialisé)
+            if getattr(self.liste, "play_mode", False):
+                try:
+                    self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+                except Exception:
+                    self.play_after_id = None
+        else:
+            # Sécurité : si image_list vide mais sub_list non vide (rare), resynchroniser
+            if getattr(self.liste, "sub_list", None):
+                self.liste.image_list = list(self.liste.sub_list)
+                self.liste.current_index = 0
+                self.liste.previous_index = -1
+                self.root.charger_image_courante()
+                self.root.title(f"PicDj — Sublist ({len(self.liste.sub_list)} image(s))")
+            else:
+                # état de défaillance pris en charge
+                self.root.title("PicDj — Sublist vide")
+                self.ui.render_fit()
 
     def _reset_play_timer(self):
         """
