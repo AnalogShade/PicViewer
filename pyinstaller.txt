@@ -1,2 +1,2 @@
-pyinstaller --onefile --windowed PicViewer.py
+pyinstaller --onefile --windowed pic_dj.py
 pause
