@@ -80,10 +80,10 @@ class EventHandler:
         """
         Supprime l'image courante de la sublist (sans toucher au disque),
         puis affiche immédiatement la suivante dans la sublist. Si la sublist devient vide,
-        on restaure la liste principale proprement.
+        on restaure la liste principale et on se positionne sur l'élément *suivant* dans la liste principale.
         """
         # sécurité : rien à faire si pas d'images ou index invalide
-        if self.liste.isEmpty() or self.liste.current_index == -1:
+        if not getattr(self.liste, "image_list", None) or self.liste.current_index == -1:
             return
 
         # snapshot de l'index et du chemin courant (stable même si on modifie les listes)
@@ -106,7 +106,7 @@ class EventHandler:
             except Exception:
                 pass
 
-        # retirer de la vue image_list (qui, en playback sublist, reflète sub_list)
+        # retirer aussi de la vue image_list (qui, en playback sublist, reflète sub_list)
         try:
             if 0 <= idx < len(self.liste.image_list) and self.liste.image_list[idx] == current_path:
                 del self.liste.image_list[idx]
@@ -146,11 +146,20 @@ class EventHandler:
 
             self.liste.image_list = main_list
 
-            # Si possible, positionner current_index sur le même fichier ; sinon 0/-1
-            if current_path and current_path in self.liste.image_list:
-                self.liste.current_index = self.liste.image_list.index(current_path)
+            # Choisir comme nouvel index l'élément *suivant* dans la liste principale
+            new_index = -1
+            if current_path and self.liste.image_list:
+                try:
+                    idx_in_main = self.liste.image_list.index(current_path)
+                    # aller à l'élément suivant ; wrap si nécessaire
+                    new_index = (idx_in_main + 1) % len(self.liste.image_list)
+                except ValueError:
+                    # le fichier n'est pas dans la liste principale => choisir 0
+                    new_index = 0
             else:
-                self.liste.current_index = 0 if self.liste.image_list else -1
+                new_index = 0 if self.liste.image_list else -1
+
+            self.liste.current_index = new_index
 
             # previous_index cohérent
             if self.liste.image_list and self.liste.current_index != -1:
@@ -158,7 +167,7 @@ class EventHandler:
             else:
                 self.liste.previous_index = -1
 
-            # afficher l'image ou le hint
+            # afficher l'image sélectionnée (ou le hint si pas d'images)
             if self.liste.current_index != -1:
                 self.root.charger_image_courante()
             else:
@@ -176,7 +185,6 @@ class EventHandler:
             return
 
         # --- Sinon, il reste des éléments dans la sublist : afficher la suivante immédiatement
-        # déterminer le nouvel index après suppression (si suppression du dernier, wrap à 0)
         if self.liste.image_list:
             try:
                 new_idx = idx if idx < len(self.liste.image_list) else 0
