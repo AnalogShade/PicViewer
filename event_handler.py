@@ -43,19 +43,16 @@ class EventHandler:
         self.root.bind("X", self.vider_liste)
 
         # support molette souris (Windows/macOS via MouseWheel, Linux via Button-4/5)
-        # Bind à la fois au canvas et globalement (bind_all) pour capturer la molette
-        # même si le focus n'est pas exactement sur le canvas.
         try:
+            # lier la molette seulement au canvas pour éviter les doublons
             self.ui.canvas.bind("<MouseWheel>", self.on_mouse_wheel)
-            self.root.bind_all("<MouseWheel>", self.on_mouse_wheel)
         except Exception:
             pass
 
         try:
+            # Linux X11
             self.ui.canvas.bind("<Button-4>", self.on_mouse_wheel)
             self.ui.canvas.bind("<Button-5>", self.on_mouse_wheel)
-            self.root.bind_all("<Button-4>", self.on_mouse_wheel)
-            self.root.bind_all("<Button-5>", self.on_mouse_wheel)
         except Exception:
             pass
         
