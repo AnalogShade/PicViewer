@@ -41,6 +41,8 @@ class EventHandler:
         self.root.bind("I", self.touche_inverser)
         self.root.bind("x", self.vider_liste)
         self.root.bind("X", self.vider_liste)
+        self.root.bind("h", self.toggle_keyboard_shortcuts)
+        self.root.bind("H", self.toggle_keyboard_shortcuts)
 
         # support molette souris (Windows/macOS via MouseWheel, Linux via Button-4/5)
         try:
@@ -53,6 +55,15 @@ class EventHandler:
             # Linux X11
             self.ui.canvas.bind("<Button-4>", self.on_mouse_wheel)
             self.ui.canvas.bind("<Button-5>", self.on_mouse_wheel)
+        except Exception:
+            pass
+
+    def toggle_keyboard_shortcuts(self, event=None):
+        """
+        Dispatcher : demande à l'UI de basculer l'overlay des raccourcis clavier.
+        """
+        try:
+            self.ui.toggle_shortcuts_overlay()
         except Exception:
             pass
         

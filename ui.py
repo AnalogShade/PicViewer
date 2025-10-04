@@ -12,6 +12,8 @@ class UI:
 
         self._configurer_fenetre()
         self._creer_canvas()
+        # overlay pour raccourcis (Toplevel) — None si fermé
+        self.shortcuts_overlay = None
         self._afficher_texte_hint()
         self.root.after(50, self._center_hint)
 
@@ -71,6 +73,80 @@ class UI:
         h = self.canvas.winfo_height()
         if self.hint_id is not None:
             self.canvas.coords(self.hint_id, w / 2, h / 2)
+
+    def toggle_shortcuts_overlay(self):
+        """
+        Affiche/masque un overlay semi-transparent au-dessus de l'app.
+        Il contient pour l'instant un Canvas vide — on remplira plus tard
+        avec les illustrations des touches.
+        """
+        if getattr(self, "shortcuts_overlay", None) is None:
+            self._create_shortcuts_overlay()
+        else:
+            self._destroy_shortcuts_overlay()
+
+    def _create_shortcuts_overlay(self):
+        """
+        Crée un Toplevel sans décor qui couvre la fenêtre et contient un Canvas vide.
+        """
+        try:
+            # créer une fenêtre toplevel sans bordures
+            overlay = tk.Toplevel(self.root)
+            overlay.overrideredirect(True)  # pas de barre de titre
+            # positionner et dimensionner pour couvrir la racine
+            geom = self.root.winfo_geometry()  # format "WxH+X+Y"
+            overlay.geometry(geom)
+            # semi-transparence (0.0 - 1.0) si supportée
+            try:
+                overlay.attributes("-alpha", 0.85)
+            except Exception:
+                pass
+            # toujours au-dessus
+            try:
+                overlay.attributes("-topmost", True)
+            except Exception:
+                pass
+
+            # canvas vide pour dessiner plus tard
+            canvas = tk.Canvas(overlay, highlightthickness=0)
+            canvas.pack(fill="both", expand=True)
+
+            # stocker références utiles
+            self.shortcuts_overlay = overlay
+            self.shortcuts_overlay_canvas = canvas
+
+            # petit bind pour fermer aussi avec Escape (optionnel)
+            overlay.bind("<Escape>", lambda e: self.toggle_shortcuts_overlay())
+
+            # empêcher les événements de tomber sur la fenêtre parent (optionnel)
+            try:
+                overlay.grab_set()  # focus interactions onto overlay
+            except Exception:
+                pass
+
+        except Exception:
+            # si création échoue, assurer l'état coherent
+            self.shortcuts_overlay = None
+            self.shortcuts_overlay_canvas = None
+
+    def _destroy_shortcuts_overlay(self):
+        """
+        Détruit proprement l'overlay si présent.
+        """
+        try:
+            if getattr(self, "shortcuts_overlay", None) is not None:
+                try:
+                    # relâcher le grab si on l'avait pris
+                    self.shortcuts_overlay.grab_release()
+                except Exception:
+                    pass
+                try:
+                    self.shortcuts_overlay.destroy()
+                except Exception:
+                    pass
+        finally:
+            self.shortcuts_overlay = None
+            self.shortcuts_overlay_canvas = None
 
     def toggle_fullscreen(self, event=None):
         if event and getattr(event, "keysym", None) == "Escape":
