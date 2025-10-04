@@ -1,6 +1,7 @@
 
 from tkinterdnd2 import DND_FILES
 from pathlib import Path
+import time
 
 class EventHandler:
     def __init__(self, root, ui, image_handler, liste):
@@ -9,6 +10,8 @@ class EventHandler:
         self.ih = image_handler
         self.liste = liste
         self.play_after_id = None
+        self.play_elapsed = 0        # temps écoulé (ms) depuis le début du compteur
+        self.play_start_time = None  # timestamp du début du cycle courant
         self.interrupt_play = False
         self._configurer_drag_and_drop()
 
@@ -142,7 +145,23 @@ class EventHandler:
         self.liste.play_mode = not self.liste.play_mode
         if self.liste.play_mode:
             self.root.title("PicDj — Lecture en cours ▶️")
-            self.play_next_image()
+            # remettre le compteur à zéro et mémoriser le timestamp de départ
+            self.play_elapsed = 0
+            self.play_start_time = time.time()
+
+            # annuler un timer précédent (défensif)
+            if getattr(self, "play_after_id", None) is not None:
+                try:
+                    self.root.after_cancel(self.play_after_id)
+                except Exception:
+                    pass
+                self.play_after_id = None
+
+            # planifier la première transition après un intervalle complet
+            try:
+                self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+            except Exception:
+                self.play_after_id = None
         else:
             self.root.title("PicDj — Lecture arrêtée ⏹️")
             if self.play_after_id is not None:
