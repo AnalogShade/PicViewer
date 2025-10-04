@@ -220,6 +220,35 @@ class EventHandler:
                 self.root.title("PicDj — Sublist vide")
                 self.ui.render_fit()
 
+    def _focus_app(self):
+        """
+        Forcer la fenêtre de l'application à prendre le focus / remonter devant.
+        Méthode défensive : compatible Windows / Linux / macOS autant que possible.
+        """
+        try:
+            self.root.lift()
+        except Exception:
+            pass
+
+        # petit hack topmost temporaire (utile sur Windows)
+        try:
+            self.root.attributes('-topmost', True)
+            # retirer le topmost après un court délai
+            self.root.after(50, lambda: self.root.attributes('-topmost', False))
+        except Exception:
+            pass
+
+        # forcer le focus (défensif)
+        try:
+            self.root.focus_force()
+        except Exception:
+            pass
+
+        try:
+            self.ui.canvas.focus_set()
+        except Exception:
+            pass
+
     def _reset_play_timer(self):
         """
         Si la lecture est active, annule le timer courant et le re-planifie
@@ -467,6 +496,7 @@ class EventHandler:
 
 
     def on_drop(self, event):
+        self._focus_app()
         # tenter d'extraire le path via la logique existante de Liste
         if not self.liste.set_path(event.data):
             self.root.title("PicDj — fichier introuvable")
