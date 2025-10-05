@@ -110,6 +110,48 @@ class UI:
             # canvas vide pour dessiner plus tard
             canvas = tk.Canvas(overlay, highlightthickness=0)
             canvas.pack(fill="both", expand=True)
+            # --- minimal text inside overlay (centered multiline)
+            shortcuts_text = (
+                "Keyboard shortcuts\n\n"
+                "H : Toggle keyboard shortcuts overlay\n"
+                "Left / Right : Previous / Next image\n"
+                "Mouse wheel : Previous / Next image\n"
+                "Space : Play / Pause slideshow\n"
+                "Enter / Double-click / Esc : Toggle fullscreen\n"
+                "1-9 : Set slideshow speed (seconds per image)\n"
+                "+ / - : Faster / Slower\n"
+                "R : Toggle random play\n"
+                "A : Add/remove from sublist (when in sublist playback)\n"
+                "L : Toggle sublist playback\n"
+                "I : Invert colors\n"
+                "X : Clear image list\n\n"
+                "Press H to close"
+            )
+
+            # position initial au centre et créer le texte
+            w = max(1, canvas.winfo_width())
+            h = max(1, canvas.winfo_height())
+            text_id = canvas.create_text(
+                w // 2, h // 2,
+                text=shortcuts_text,
+                anchor="center",
+                justify="center",
+                font=("Segoe UI", 13),
+                fill="white",
+                width=int(w * 0.7)  # limite la largeur pour que ça wrap proprement
+            )
+
+            # stocker l'id pour pouvoir le repositionner ou supprimer si besoin
+            self.shortcuts_overlay_text_id = text_id
+
+            # repositionner automatiquement quand la taille change (simple)
+            def _recenter_text(evt):
+                try:
+                    canvas.coords(self.shortcuts_overlay_text_id, evt.width // 2, evt.height // 2)
+                except Exception:
+                    pass
+
+            canvas.bind("<Configure>", _recenter_text)
 
             # stocker références utiles
             self.shortcuts_overlay = overlay
