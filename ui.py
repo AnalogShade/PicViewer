@@ -96,19 +96,24 @@ class UI:
             # positionner et dimensionner pour couvrir la racine
             geom = self.root.winfo_geometry()  # format "WxH+X+Y"
             overlay.geometry(geom)
-            # semi-transparence (0.0 - 1.0) si supportée
+            # rendre totalement opaque et fond noir
             try:
-                overlay.attributes("-alpha", 0.85)
+                overlay.attributes("-alpha", 1.0)
             except Exception:
                 pass
-            # toujours au-dessus
+
             try:
                 overlay.attributes("-topmost", True)
             except Exception:
                 pass
 
+            try:
+                overlay.configure(bg="#000000")
+            except Exception:
+                pass
+
             # canvas vide pour dessiner plus tard
-            canvas = tk.Canvas(overlay, highlightthickness=0)
+            canvas = tk.Canvas(overlay, highlightthickness=0, bg="#000000", bd=0)
             canvas.pack(fill="both", expand=True)
             # --- minimal text inside overlay (centered multiline)
             shortcuts_text = (
