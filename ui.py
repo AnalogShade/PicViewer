@@ -127,6 +127,7 @@ class UI:
                 "+ / - : Faster / Slower\n"
                 "R : Toggle random play\n"
                 "A : Add/remove from sublist (when in sublist playback)\n"
+                "S (hold): set playback speed based on how long you hold the key\n"
                 "L : Toggle sublist playback\n"
                 "I : Invert colors\n"
                 "X : Clear image list\n\n"

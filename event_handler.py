@@ -12,6 +12,8 @@ class EventHandler:
         self.play_after_id = None
         self.play_elapsed = 0        # temps écoulé (ms) depuis le début du compteur
         self.play_start_time = None  # timestamp du début du cycle courant
+        self.sync_press_ns = None         # timestamp haute résolution quand S est enfoncée
+        self.sync_title_after_id = None   # id du after pour l'affichage live
         self.interrupt_play = False
         self._configurer_drag_and_drop()
 
@@ -43,6 +45,11 @@ class EventHandler:
         self.root.bind("X", self.vider_liste)
         self.root.bind("h", self.toggle_keyboard_shortcuts)
         self.root.bind("H", self.toggle_keyboard_shortcuts)
+        # Tap-tempo / sync sur la touche S
+        self.root.bind("<KeyPress-s>", self._sync_start)
+        self.root.bind("<KeyRelease-s>", self._sync_stop)
+        self.root.bind("<KeyPress-S>", self._sync_start)
+        self.root.bind("<KeyRelease-S>", self._sync_stop)
 
         # support molette souris (Windows/macOS via MouseWheel, Linux via Button-4/5)
         try:
@@ -649,5 +656,83 @@ class EventHandler:
                     self.ui._center_hint()
             except Exception:
                 pass
+
+    def _sync_start(self, event=None):
+        """
+        Démarre la mesure quand S est enfoncée.
+        Affiche en direct la durée dans le titre tant que la touche est tenue.
+        """
+        try:
+            import time as _t
+            # ignorer auto-repeat : on ne prend que le premier press tant qu'on n'a pas vu de release
+            if self.sync_press_ns is None:
+                self.sync_press_ns = _t.perf_counter_ns()
+                # lancer un petit ticker pour le feedback visuel
+                self._tick_sync_title()
+        except Exception:
+            pass
+
+    def _tick_sync_title(self):
+        """
+        Met à jour le titre avec la durée courante pendant que S est tenue.
+        """
+        if self.sync_press_ns is None:
+            # plus rien à afficher
+            self.sync_title_after_id = None
+            return
+        try:
+            import time as _t
+            elapsed_ms = int((_t.perf_counter_ns() - self.sync_press_ns) / 1_000_000)
+            self.root.title(f"PicDj — Sync S… {elapsed_ms} ms")
+        except Exception:
+            pass
+        # replanifier un tick
+        try:
+            self.sync_title_after_id = self.root.after(50, self._tick_sync_title)
+        except Exception:
+            self.sync_title_after_id = None
+
+    def _cancel_sync_title(self):
+        """Annule le ticker d'affichage si présent."""
+        if getattr(self, "sync_title_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self.sync_title_after_id)
+            except Exception:
+                pass
+            self.sync_title_after_id = None
+
+    def _sync_stop(self, event=None):
+        """
+        À la relâche de S : calcule la durée tenue et applique
+        cette valeur (en ms) à la vitesse du diaporama.
+        """
+        if self.sync_press_ns is None:
+            return
+        try:
+            import time as _t
+            dur_ms = int((_t.perf_counter_ns() - self.sync_press_ns) / 1_000_000)
+        except Exception:
+            dur_ms = self.liste.diaporama_intervalle
+        finally:
+            self.sync_press_ns = None
+            self._cancel_sync_title()
+
+        # bornes raisonnables
+        try:
+            min_ms = max(1, int(getattr(self.root, "delai_min", 100)))
+        except Exception:
+            min_ms = 100
+        # tu peux ajouter un plafond si tu veux (ex.: 120000 ms = 2 min)
+        max_ms = 600000  # 10 minutes, pour éviter les accidents
+        dur_ms = max(min_ms, min(dur_ms, max_ms))
+
+        # appliquer la nouvelle vitesse
+        try:
+            self.liste.diaporama_intervalle = dur_ms
+            self.root.title(f"PicDj — Vitesse : {dur_ms} ms par image")
+            # si la lecture est active, repartir le timer à zéro proprement
+            self._reset_play_timer()
+        except Exception:
+            pass
 
     
