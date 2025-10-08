@@ -15,7 +15,7 @@ class PicDj(TkinterDnD.Tk):
         self.eh.connect_events()
 
     def initialise_variables(self):
-        self.delai_min = 10
+        self.delai_min = 1
         self.ih_id = None
         self.inversion_colors_active = False
 

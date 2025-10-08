@@ -441,9 +441,26 @@ class EventHandler:
 
 
     def accelerer(self, event=None):
-        if self.liste.diaporama_intervalle > self.root.delai_min:
-            self.liste.diaporama_intervalle -= 100
+        """
+        Accélérer (réduire l’intervalle).
+        - Si on est en dessous de 200 ms, on divise par 2.
+        - Sinon, on garde le pas fixe de 100 ms (comportement existant).
+        Toujours borné à >= 1 ms pour éviter le 0 / négatif.
+        """
+        cur = int(self.liste.diaporama_intervalle or 0)
+        if cur <= 0:
+            cur = 1  # sécurité
+
+        if cur < 200:
+            new_val = max(1, cur // 2)      # division par 2, jamais < 1
+        else:
+            new_val = max(1, cur - 100)     # ton pas actuel de 100 ms au-dessus de 200
+
+        # appliquer seulement si ça change
+        if new_val != cur:
+            self.liste.diaporama_intervalle = new_val
             print(f"Vitesse augmentée. Nouveau délai : {self.liste.diaporama_intervalle} ms")
+
 
     def ralentir(self, event=None):
         self.liste.diaporama_intervalle += 100
