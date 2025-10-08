@@ -122,6 +122,7 @@ class UI:
                 "Left / Right : Previous / Next image\n"
                 "Mouse wheel : Previous / Next image\n"
                 "Space : Play / Pause slideshow\n"
+                "Shift : toggle reverse play\n"
                 "Enter / Double-click / Esc : Toggle fullscreen\n"
                 "1-9 : Set slideshow speed (seconds per image)\n"
                 "+ / - : Faster / Slower\n"

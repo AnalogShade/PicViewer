@@ -18,6 +18,8 @@ class Liste:
         self.sub_list_playback = False   
         self.path = None
         self.app = None
+        self.reverse_play = False
+
  
     #setters
     def set_path(self, raw_path_str):

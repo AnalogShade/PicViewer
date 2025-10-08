@@ -45,6 +45,9 @@ class EventHandler:
         self.root.bind("X", self.vider_liste)
         self.root.bind("h", self.toggle_keyboard_shortcuts)
         self.root.bind("H", self.toggle_keyboard_shortcuts)
+        self.root.bind("<KeyRelease-Shift_L>", self.toggle_reverse_flag)
+        self.root.bind("<KeyRelease-Shift_R>", self.toggle_reverse_flag)
+
         # Tap-tempo / sync sur la touche S
         self.root.bind("<KeyPress-s>", self._sync_start)
         self.root.bind("<KeyRelease-s>", self._sync_stop)
@@ -370,11 +373,33 @@ class EventHandler:
                     pass
                 self.play_after_id = None
 
+    def toggle_reverse_flag(self, event=None):
+        """
+        Shift (seul) : bascule le sens de lecture auto.
+        Ne démarre/arrête rien : si ça joue, on redémarre juste le timer pour
+        prendre en compte le nouveau sens au prochain tick.
+        """
+        try:
+            self.liste.reverse_play = not getattr(self.liste, "reverse_play", False)
+            if self.liste.reverse_play:
+                self.root.title("PicDj — Lecture inversée ◀️")
+            else:
+                self.root.title("PicDj — Lecture normale ▶️")
+            # si on est en lecture, on repart le timer proprement
+            if getattr(self.liste, "play_mode", False):
+                self._reset_play_timer()
+        except Exception:
+            pass
+        return "break"
+
+
 
     def play_next_image(self):
         """
-        Avancer à l'image suivante et re-planifier le timer proprement.
-        Annule d'abord tout timer existant pour éviter les doubles.
+        Avance automatiquement selon le sens choisi :
+        - normal  : image suivante
+        - inversé : image précédente
+        Re-planifie le timer proprement.
         """
         # Annuler tout timer existant (défensif)
         if getattr(self, "play_after_id", None) is not None:
@@ -388,15 +413,32 @@ class EventHandler:
         if not self.liste.play_mode or not self.liste.image_list:
             return
 
-        # Avancer les index
-        self.liste.previous_index = self.liste.current_index
-        self.liste.current_index = self.liste.get_next_index()
+        n = len(self.liste.image_list)
+        if n == 0:
+            return
 
-        # Afficher l'image via la méthode centrale (PicDj.charger_image_courante)
+        if getattr(self.liste, "reverse_play", False):
+            # reculer d'un cran et boucler
+            try:
+                cur = int(self.liste.current_index)
+            except Exception:
+                cur = 0
+            self.liste.previous_index = self.liste.current_index
+            self.liste.current_index = (cur - 1) % n
+        else:
+            # avancer d'un cran (ta logique existante)
+            self.liste.previous_index = self.liste.current_index
+            self.liste.current_index = self.liste.get_next_index()
+
+        # Afficher
         self.root.charger_image_courante()
 
-        # Re-planifier la prochaine image et mémoriser l'id
-        self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+        # Re-planifier
+        try:
+            self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+        except Exception:
+            self.play_after_id = None
+
 
     def accelerer(self, event=None):
         if self.liste.diaporama_intervalle > self.root.delai_min:
