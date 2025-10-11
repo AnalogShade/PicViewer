@@ -27,6 +27,8 @@ class EventHandler:
         self.loop_bindings = {}
         self.active_loop_key = None          # touche active (1..9) si une boucle joue
         self._interval_backup = None         # pour restaurer la vitesse globale
+        self._main_interval_ms = int(getattr(self.liste, "diaporama_intervalle", 2000) or 2000)
+
 
 
         self._configurer_drag_and_drop()
@@ -300,54 +302,54 @@ class EventHandler:
     def _global_key_router(self, event):
         """
         Filet de sécurité global :
-        - capte KP_Divide (déjà géré)
-        - capte AUSSI les chiffres 0..9 du pavé numérique lorsqu'ils sont
-        envoyés comme de simples '1','2',... (conflit avec <Key>).
-        On route ensuite vers nos handlers de boucles et on renvoie "break"
-        pour bloquer changer_vitesse_diaporama.
+        - KP_Divide  -> ping-pong
+        - KP_0..9    -> enregistrement/lancement de boucles
+        - KP_Decimal -> quitter la boucle active
+        - (fallback) si une boucle est active, '.' ou ',' quittent aussi
         """
         try:
             ks = getattr(event, "keysym", "") or ""
             ch = getattr(event, "char", "") or ""
             kc = int(getattr(event, "keycode", 0) or 0)
 
-            # --- 1) Slash du pavé num (déjà pris en charge) ---
-            # Variantes usuelles :
-            # - Windows: keysym "KP_Divide", keycode 111
-            # - Linux/X11: keysym "KP_Divide", parfois keycode 106
-            # - Certains layouts renvoient simplement "/" (slash)
+            # --- Slash du pavé numérique ---
             if ks in ("KP_Divide", "KP_Slash", "slash") or ch == "/" or kc in (111, 106):
                 return self.toggle_ping_pong(event)
 
-            # --- 2) Chiffres du pavé num sous forme "KP_1".."KP_9" ---
+            # --- Sortie boucle via '.' du pavé numérique ---
+            # Variantes courantes:
+            #  - keysym: KP_Decimal (NumLock ON), KP_Delete (NumLock OFF), KP_Separator (certaines locales ,)
+            #  - Windows keycode: 110 (VK_DECIMAL)
+            if ks in ("KP_Decimal", "KP_Delete", "KP_Separator") or kc in (110,):
+                return self._on_kp_decimal_exit(event)
+
+            # --- Chiffres du pavé num sous forme "KP_1".. "KP_9" OU "KP_0" ---
             if ks.startswith("KP_"):
                 suffix = ks[3:]
-                # KP_0 → armer enregistrement
                 if suffix == "0":
                     return self._on_kp0_start_record(event)
-                # KP_1..9 → boucles
                 if suffix.isdigit():
                     d = int(suffix)
                     if 1 <= d <= 9:
                         return self._on_kp_digit(d, event)
 
-            # --- 3) Windows: VK_NUMPAD0..9 => keycode 96..105 ---
-            #    96: NumPad0, 97..105: NumPad1..NumPad9
+            # --- Windows: VK_NUMPAD0..9 => 96..105 ---
             if 96 <= kc <= 105:
-                d = kc - 96   # 0..9
+                d = kc - 96  # 0..9
                 if d == 0:
                     return self._on_kp0_start_record(event)
                 else:
                     return self._on_kp_digit(d, event)
 
-            # --- 4) Fallback “char” (certains drivers renvoient juste '1'..'9' sans KP_ ni VK) ---
-            # On essaye de distinguer le pavé num du rangée-haut, mais si on ne peut pas,
-            # on ne touche à rien pour ne pas casser la vitesse. Donc on ne route PAS ici.
-            # (Si un jour tu veux forcer, on pourra exposer un flag pour considérer ces '1'..'9' comme KP.)
+            # --- Fallback: si une boucle est active, '.' ou ',' quittent aussi ---
+            # (utile si le driver renvoie juste '.' sans keysym KP_*)
+            if self.active_loop_key is not None and ch in (".", ","):
+                return self._on_kp_decimal_exit(event)
+
             return None
         except Exception:
-            # laisser passer si on ne sait pas classifier
             return None
+
 
 
 
@@ -534,20 +536,51 @@ class EventHandler:
             data = self.loop_bindings[self.active_loop_key]
             start = max(0, min(int(data["start"]), n - 1))
             end   = max(0, min(int(data["end"]),   n - 1))
-
-            if getattr(self.liste, "reverse_play", False):
-                nxt = cur - 1
-                if nxt < start:
-                    nxt = end
+            if start > end:
+                # si l'utilisateur a enregistré en “wrap”, on normalise en créant un intervalle linéaire
+                # en considérant que la progression logique passe par la fin → début
+                # Ici on projette cur dans [start..n-1] U [0..end] mais on garde la logique suivante
+                # en bornant sur [min, max] pour le ping-pong local.
+                # On choisit d’inverser si besoin : cur hors [min,max] => ramène-le dedans.
+                lo, hi = 0, n - 1
+                # on ramène cur dans l’enveloppe en gardant le sens
+                if cur < 0: cur = 0
+                if cur > hi: cur = hi
+                # pour le ping-pong, on travaille sur l’intervalle “virtuel” couvrant tout
+                # mais on va utiliser l’algo wrap pour le non ping-pong
             else:
-                nxt = cur + 1
-                if nxt > end:
-                    nxt = start
+                lo, hi = start, end
+
+            if self.ping_pong_active and (end != start):
+                # --- Ping-pong DANS [start..end] ---
+                # Bascule du flag reverse_play aux bornes
+                if not getattr(self.liste, "reverse_play", False) and cur >= hi:
+                    self.liste.reverse_play = True
+                elif getattr(self.liste, "reverse_play", False) and cur <= lo:
+                    self.liste.reverse_play = False
+
+                step = -1 if getattr(self.liste, "reverse_play", False) else 1
+                nxt = cur + step
+                # bornage dur à l’intérieur du segment
+                if nxt < lo:
+                    nxt = lo
+                elif nxt > hi:
+                    nxt = hi
+            else:
+                # --- Comportement boucle “wrap” (non ping-pong) ---
+                if getattr(self.liste, "reverse_play", False):
+                    nxt = cur - 1
+                    if nxt < start:
+                        nxt = end
+                else:
+                    nxt = cur + 1
+                    if nxt > end:
+                        nxt = start
 
         else:
-            # --- Ton comportement existant (ping-pong sinon normal) ---
+            # --- Pas de boucle 1..9 : ton comportement existant ---
             if self.ping_pong_active:
-                # Rebond aux bornes sans wrap %
+                # Rebond aux bornes de la liste complète (pas de modulo)
                 if not getattr(self.liste, "reverse_play", False) and cur >= n - 1 and n > 1:
                     self.liste.reverse_play = True
                 elif getattr(self.liste, "reverse_play", False) and cur <= 0 and n > 1:
@@ -560,7 +593,7 @@ class EventHandler:
                 elif nxt >= n:
                     nxt = n - 1
             else:
-                # Comportement existant séquentiel
+                # Séquentiel normal
                 if getattr(self.liste, "reverse_play", False):
                     nxt = (cur - 1) % n
                 else:
@@ -580,47 +613,85 @@ class EventHandler:
 
 
 
+
     def accelerer(self, event=None):
-        """
-        Accélérer (réduire l’intervalle).
-        - Si on est en dessous de 200 ms, on divise par 2.
-        - Sinon, on garde le pas fixe de 100 ms (comportement existant).
-        Toujours borné à >= 1 ms pour éviter le 0 / négatif.
-        """
         cur = int(self.liste.diaporama_intervalle or 0)
         if cur <= 0:
-            cur = 1  # sécurité
+            cur = 1
 
         if cur < 200:
-            new_val = max(1, cur // 2)      # division par 2, jamais < 1
+            new_val = max(1, cur // 2)
         else:
-            new_val = max(1, cur - 100)     # ton pas actuel de 100 ms au-dessus de 200
+            new_val = max(1, cur - 100)
 
-        # appliquer seulement si ça change
         if new_val != cur:
             self.liste.diaporama_intervalle = new_val
+
+            # ↳ si une boucle est active : persiste sur la boucle
+            if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+                self.loop_bindings[self.active_loop_key]["interval_ms"] = int(new_val)
+            else:
+                # ↳ sinon : c'est la vitesse "globale"
+                self._main_interval_ms = int(new_val)
+
+            if getattr(self.liste, "play_mode", False):
+                self._reset_play_timer()
+
             print(f"Vitesse augmentée. Nouveau délai : {self.liste.diaporama_intervalle} ms")
 
 
+
+
     def ralentir(self, event=None):
-        self.liste.diaporama_intervalle += 100
+        cur = int(self.liste.diaporama_intervalle or 0)
+        new_val = max(1, cur + 100)
+        self.liste.diaporama_intervalle = new_val
+
+        if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+            self.loop_bindings[self.active_loop_key]["interval_ms"] = int(new_val)
+        else:
+            self._main_interval_ms = int(new_val)
+
+        if getattr(self.liste, "play_mode", False):
+            self._reset_play_timer()
+
         print(f"Vitesse diminuée. Nouveau délai : {self.liste.diaporama_intervalle} ms")
+
+
 
     def changer_vitesse_diaporama(self, event):
         """
-        Changer la vitesse avec les chiffres (1..9) — COMME AVANT — sauf si
-        une boucle 1..9 est en cours de lecture, auquel cas on bloque.
+        Changer la vitesse avec les chiffres (1..9).
+        - Si une boucle 1..9 est active, on met à jour sa vitesse dédiée
+        (et on applique immédiatement cette valeur).
+        - Sinon, on met à jour la vitesse globale ET on la mémorise dans _main_interval_ms.
         """
-        # Si une boucle 1..9 joue, on ne laisse PAS changer la vitesse
-        if getattr(self, "active_loop_key", None) is not None:
-            return "break"
+        if not (event.char and event.char.isdigit()):
+            return
 
-        # Sinon, comportement original
-        if event.char and event.char.isdigit():
-            chiffre = int(event.char)
-            if 1 <= chiffre <= 9:
-                self.liste.diaporama_intervalle = chiffre * 1000
-                self.root.title(f"PicDj — Vitesse : {chiffre} seconde(s) par image")
+        chiffre = int(event.char)
+        if not (1 <= chiffre <= 9):
+            return
+
+        new_ms = chiffre * 1000
+        # appliquer immédiatement
+        self.liste.diaporama_intervalle = new_ms
+
+        if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+            # ↳ boucle active : persister la vitesse sur cette boucle uniquement
+            self.loop_bindings[self.active_loop_key]["interval_ms"] = int(new_ms)
+        else:
+            # ↳ pas de boucle active : c'est la vitesse "globale"
+            #    (assure-toi que self._main_interval_ms est défini dans __init__)
+            self._main_interval_ms = int(new_ms)
+
+        self.root.title(f"PicDj — Vitesse : {chiffre} seconde(s) par image")
+
+        # Si ça joue, repartir proprement le timer pour prendre la nouvelle valeur
+        if getattr(self.liste, "play_mode", False):
+            self._reset_play_timer()
+
+
 
 
     def toggle_random_play(self, event=None):
@@ -948,11 +1019,17 @@ class EventHandler:
         # appliquer la nouvelle vitesse
         try:
             self.liste.diaporama_intervalle = dur_ms
+
+            # 🔸 si une boucle est active, persister cette vitesse dans SA config
+            if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+                self.loop_bindings[self.active_loop_key]["interval_ms"] = int(dur_ms)
+
             self.root.title(f"PicDj — Vitesse : {dur_ms} ms par image")
             # si la lecture est active, repartir le timer à zéro proprement
             self._reset_play_timer()
         except Exception:
             pass
+
 
     def _on_kp0_start_record(self, event=None):
         """KP_0 : arme l'enregistrement (la prochaine pression 1..9 marque le début)."""
@@ -1045,16 +1122,37 @@ class EventHandler:
         if not data:
             self.root.title(f"PicDj — Aucune boucle sur {key}")
             return
+
         self.active_loop_key = key
 
-        # Sauvegarder et appliquer la vitesse spécifique de la boucle
+        # Sauvegarder l'intervalle courant une seule fois pour pouvoir restaurer
         if self._interval_backup is None:
-            self._interval_backup = int(self.liste.diaporama_intervalle or 2000)
-        self.liste.diaporama_intervalle = int(data.get("interval_ms", 2000))
+            try:
+                self._interval_backup = int(self.liste.diaporama_intervalle or 2000)
+            except Exception:
+                self._interval_backup = 2000
 
-        start = int(data["start"]); end = int(data["end"])
+        # Vitesse à appliquer :
+        # 1) si la boucle a déjà sa vitesse => on l'utilise
+        # 2) sinon => on retombe sur la vitesse globale mémorisée _main_interval_ms
+        try:
+            loop_ms = data.get("interval_ms", None)
+            if loop_ms is None:
+                loop_ms = int(getattr(self, "_main_interval_ms", 2000) or 2000)
+            self.liste.diaporama_intervalle = int(loop_ms)
+        except Exception:
+            # garde-fou
+            self.liste.diaporama_intervalle = int(getattr(self, "_main_interval_ms", 2000) or 2000)
+
+        # Bornes et position de départ
+        try:
+            start = int(data["start"])
+            end   = int(data["end"])
+        except Exception:
+            self.root.title(f"PicDj — Boucle {key} invalide")
+            return
+
         n = len(self.liste.image_list)
-
         if jump_to_start and 0 <= start < n:
             self.liste.current_index = start
             try:
@@ -1062,7 +1160,7 @@ class EventHandler:
             except Exception:
                 pass
 
-        # Play ON + timer propre
+        # Forcer la lecture et repartir le timer proprement
         self.liste.play_mode = True
         if getattr(self, "play_after_id", None) is not None:
             try:
@@ -1078,21 +1176,45 @@ class EventHandler:
         self.root.title(f"PicDj — ▶️ Boucle {key} [{start}→{end}] @ {self.liste.diaporama_intervalle} ms")
 
 
+
     def _deactivate_loop(self):
         """Stoppe la boucle active et restaure la vitesse globale si possible."""
         key = self.active_loop_key
         self.active_loop_key = None
+
+        restored = None
         if self._interval_backup is not None:
+            # Récupérer l'intervalle global sauvegardé avant l'entrée dans la boucle
             try:
-                self.liste.diaporama_intervalle = int(self._interval_backup)
+                restored = int(self._interval_backup)
+            except Exception:
+                restored = None
+            finally:
+                self._interval_backup = None
+
+        # Appliquer la vitesse restaurée (si on l'a) et la mémoriser comme vitesse "main"
+        if restored is not None:
+            try:
+                self.liste.diaporama_intervalle = restored
             except Exception:
                 pass
-            self._interval_backup = None
+            try:
+                self._main_interval_ms = int(self.liste.diaporama_intervalle)
+            except Exception:
+                self._main_interval_ms = restored
+        else:
+            # Pas de backup (cas défensif) : mémoriser simplement la valeur courante comme "main"
+            try:
+                self._main_interval_ms = int(self.liste.diaporama_intervalle or 2000)
+            except Exception:
+                self._main_interval_ms = 2000
 
         # Si on reste en lecture, repartir le timer proprement
         if getattr(self.liste, "play_mode", False):
             self._reset_play_timer()
-        self.root.title("PicDj — Boucle arrêtée" + (f" (touche {key})" if key else "")) 
+
+        self.root.title("PicDj — Boucle arrêtée" + (f" (touche {key})" if key else ""))
+
 
 
 
