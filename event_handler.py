@@ -17,6 +17,8 @@ class EventHandler:
         self.interrupt_play = False
         self._main_backup = None
         self._main_backup_current = None
+        self.ping_pong_active = False   # mode Ping-Pong (toggle avec KP_Divide)
+
         self._configurer_drag_and_drop()
 
     def connect_events(self):
@@ -49,6 +51,10 @@ class EventHandler:
         self.root.bind("H", self.toggle_keyboard_shortcuts)
         self.root.bind("<KeyRelease-Shift_L>", self.toggle_reverse_flag)
         self.root.bind("<KeyRelease-Shift_R>", self.toggle_reverse_flag)
+        # --- Ping-Pong (touche Slash du pavé numérique + fallback) ---
+        self.root.bind("<KP_Divide>", self.toggle_ping_pong)  # cas standard
+        self.root.bind("/", self.toggle_ping_pong)            # au cas où le keypad renvoie "/"
+        self.root.bind_all("<KeyPress>", self._global_key_router)  # filet de sécurité
 
         # Tap-tempo / sync sur la touche S
         self.root.bind("<KeyPress-s>", self._sync_start)
@@ -84,6 +90,16 @@ class EventHandler:
         self.ui.canvas.drop_target_register(DND_FILES)
         self.ui.canvas.dnd_bind("<<Drop>>", self.on_drop)
         self.ui.canvas.after(50, self.ui._center_hint)
+
+    def toggle_ping_pong(self, event=None):
+        self.ping_pong_active = not self.ping_pong_active
+        state = "activé 🔁" if self.ping_pong_active else "désactivé"
+        self.root.title(f"PicDj — Ping-pong {state}")
+        if getattr(self.liste, "play_mode", False):
+            self._reset_play_timer()
+        return "break"
+
+
 
     def on_press_a(self, event=None):
         """
@@ -242,6 +258,28 @@ class EventHandler:
                 self.root.title("PicDj — Sublist vide")
                 self.ui.render_fit()
 
+    def _global_key_router(self, event):
+        """
+        Filet de sécurité pour capter la touche Slash du pavé numérique,
+        même si le layout/OS renvoie un keysym inattendu.
+        """
+        try:
+            ks = getattr(event, "keysym", "") or ""
+            ch = getattr(event, "char", "") or ""
+            kc = int(getattr(event, "keycode", 0) or 0)
+
+            # Variantes usuelles :
+            # - Windows: keysym "KP_Divide", keycode 111 (VK_DIVIDE)
+            # - Linux/X11: keysym "KP_Divide", parfois keycode 106
+            # - Certains layouts renvoient simplement "/" (slash)
+            if ks in ("KP_Divide", "KP_Slash", "slash") or ch == "/" or kc in (111, 106):
+                return self.toggle_ping_pong(event)
+        except Exception:
+            pass
+        # Laisser passer pour les autres touches
+        return None
+
+
     def _focus_app(self):
         """
         Forcer la fenêtre de l'application à prendre le focus / remonter devant.
@@ -399,12 +437,6 @@ class EventHandler:
 
 
     def play_next_image(self):
-        """
-        Avance automatiquement selon le sens choisi :
-        - normal  : image suivante
-        - inversé : image précédente
-        Re-planifie le timer proprement.
-        """
         # Annuler tout timer existant (défensif)
         if getattr(self, "play_after_id", None) is not None:
             try:
@@ -421,27 +453,42 @@ class EventHandler:
         if n == 0:
             return
 
-        if getattr(self.liste, "reverse_play", False):
-            # reculer d'un cran et boucler
-            try:
-                cur = int(self.liste.current_index)
-            except Exception:
-                cur = 0
-            self.liste.previous_index = self.liste.current_index
-            self.liste.current_index = (cur - 1) % n
-        else:
-            # avancer d'un cran (ta logique existante)
-            self.liste.previous_index = self.liste.current_index
-            self.liste.current_index = self.liste.get_next_index()
+        try:
+            cur = int(self.liste.current_index)
+        except Exception:
+            cur = 0
 
-        # Afficher
+        if self.ping_pong_active:
+            # Rebond aux bornes sans wrap %
+            if not getattr(self.liste, "reverse_play", False) and cur >= n - 1 and n > 1:
+                self.liste.reverse_play = True
+            elif getattr(self.liste, "reverse_play", False) and cur <= 0 and n > 1:
+                self.liste.reverse_play = False
+
+            step = -1 if getattr(self.liste, "reverse_play", False) else 1
+            nxt = cur + step
+            if nxt < 0:
+                nxt = 0
+            elif nxt >= n:
+                nxt = n - 1
+        else:
+            # Comportement existant
+            if getattr(self.liste, "reverse_play", False):
+                nxt = (cur - 1) % n
+            else:
+                self.liste.previous_index = self.liste.current_index
+                nxt = self.liste.get_next_index()
+
+        self.liste.previous_index = self.liste.current_index
+        self.liste.current_index = nxt
         self.root.charger_image_courante()
 
-        # Re-planifier
         try:
             self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
         except Exception:
             self.play_after_id = None
+
+
 
 
     def accelerer(self, event=None):
