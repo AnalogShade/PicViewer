@@ -132,7 +132,9 @@ class UI:
                 "L : Toggle sublist playback\n"
                 "I : Invert colors\n"
                 "X : Clear image list\n\n"
-                "Press H to close"
+                "Press H to close\n"
+
+                "Press / to toggle ping pong loop\n"
             )
 
             # position initial au centre et créer le texte
