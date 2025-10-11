@@ -661,35 +661,53 @@ class EventHandler:
 
     def changer_vitesse_diaporama(self, event):
         """
-        Changer la vitesse avec les chiffres (1..9).
-        - Si une boucle 1..9 est active, on met à jour sa vitesse dédiée
-        (et on applique immédiatement cette valeur).
-        - Sinon, on met à jour la vitesse globale ET on la mémorise dans _main_interval_ms.
+        Changer la vitesse avec les chiffres (1..9) de la rangée du haut uniquement.
+        Les chiffres du pavé numérique (KP_1..KP_9) sont ignorés ici pour éviter les conflits
+        avec la gestion des boucles, mais on NE BLOQUE PAS leur propagation.
         """
-        if not (event.char and event.char.isdigit()):
-            return
+        ks = getattr(event, "keysym", "") or ""
+        kc = int(getattr(event, "keycode", 0) or 0)
+        ch = getattr(event, "char", "")
 
-        chiffre = int(event.char)
+        # 1) Si c'est le pavé numérique, on n'altère pas la vitesse
+        #    et on laisse l'événement continuer pour que KP_1..KP_9 servent aux boucles.
+        if ks.startswith("KP_") or (96 <= kc <= 105):
+            return  # surtout PAS "break"
+
+        # 2) N'accepter que les chiffres 1..9 (rangée du haut)
+        if not (ch and ch.isdigit()):
+            return
+        chiffre = int(ch)
         if not (1 <= chiffre <= 9):
             return
 
         new_ms = chiffre * 1000
-        # appliquer immédiatement
-        self.liste.diaporama_intervalle = new_ms
 
+        # Appliquer immédiatement
+        try:
+            self.liste.diaporama_intervalle = new_ms
+        except Exception:
+            return
+
+        # Si une boucle 1..9 est active, mettre à jour SA vitesse dédiée
         if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
-            # ↳ boucle active : persister la vitesse sur cette boucle uniquement
-            self.loop_bindings[self.active_loop_key]["interval_ms"] = int(new_ms)
+            try:
+                self.loop_bindings[self.active_loop_key]["interval_ms"] = int(new_ms)
+            except Exception:
+                pass
         else:
-            # ↳ pas de boucle active : c'est la vitesse "globale"
-            #    (assure-toi que self._main_interval_ms est défini dans __init__)
-            self._main_interval_ms = int(new_ms)
+            # Sinon : vitesse "globale"
+            try:
+                self._main_interval_ms = int(new_ms)
+            except Exception:
+                self._main_interval_ms = new_ms
 
         self.root.title(f"PicDj — Vitesse : {chiffre} seconde(s) par image")
 
-        # Si ça joue, repartir proprement le timer pour prendre la nouvelle valeur
+        # Si ça joue, repartir proprement le timer
         if getattr(self.liste, "play_mode", False):
             self._reset_play_timer()
+
 
 
 
