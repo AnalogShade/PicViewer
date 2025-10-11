@@ -935,6 +935,19 @@ class EventHandler:
                 pass
             self.play_after_id = None
 
+        # Remettre la vitesse par défaut (sans valeur en dur)
+        try:
+            self.liste.diaporama_intervalle = int(self._main_interval_ms)
+        except Exception:
+            pass
+
+        # Désactiver le ping-pong et remettre le sens de lecture à normal
+        self.ping_pong_active = False            # variable déjà utilisée dans EventHandler
+        try:
+            self.liste.reverse_play = False      # attribut existant dans Liste
+        except Exception:
+            pass
+
         # Vider la liste principale et la sublist
         try:
             self.liste.image_list = []
