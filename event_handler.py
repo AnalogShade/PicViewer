@@ -1,7 +1,7 @@
 
 from tkinterdnd2 import DND_FILES
-from pathlib import Path
 import time
+from image_cache import ImageCache
 
 class EventHandler:
     def __init__(self, root, ui, image_handler, liste):
@@ -18,6 +18,9 @@ class EventHandler:
         self._main_backup = None
         self._main_backup_current = None
         self.ping_pong_active = False   # mode Ping-Pong (toggle avec KP_Divide)
+        # --- cache d'images en mémoire ---
+        self.cache = ImageCache(max_items=100000)  # ajuste si tu as beaucoup de RAM
+
 
         self._configurer_drag_and_drop()
 

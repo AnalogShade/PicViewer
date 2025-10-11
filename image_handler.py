@@ -1,16 +1,42 @@
-#image.py
-
 from PIL import Image as PILImage
 from PIL import ImageTk
 from PIL import ImageOps
+from pathlib import Path
+
+# 👇 ajoute cet import (cache dans un fichier séparé, p.ex. image_cache.py)
+from image_cache import ImageCache
+
 
 class ImageHandler:
     def __init__(self):
         self.original = None
         self.tk = None
+        # 👇 instancie le cache (ajuste la taille selon ta RAM)
+        self.cache = ImageCache(max_items=800)
 
     def charger(self, path):
-        self.original = PILImage.open(path).convert("RGBA")
+        """
+        Charge l'image pointée par `path` dans self.original (PILImage en RGBA),
+        en utilisant le cache pour éviter de relire/décoder le fichier à chaque frame.
+        Ne crée PAS self.tk ici : on garde ton flux existant (PhotoImage via redimensionner).
+        """
+        if path is None:
+            self.original = None
+            self.tk = None
+            return
+
+        # 1) Essayer le cache
+        pil = self.cache.get(path)
+
+        # 2) Sinon, ouvrir depuis le disque et mémoriser
+        if pil is None:
+            pil = PILImage.open(path).convert("RGBA")
+            self.cache.put(path, pil)
+
+        # 3) Mémoriser dans l'handler
+        self.original = pil
+        # On invalide l'ancienne PhotoImage : elle sera régénérée au prochain render
+        self.tk = None
 
     def redimensionner(self, largeur, hauteur):
         if self.original:
@@ -19,7 +45,7 @@ class ImageHandler:
             self.tk = ImageTk.PhotoImage(copie)
             return self.tk
         return None
-    
+
     def invert_colors(self, event=None):
         # Pas d'image -> rien à faire
         if self.original is None:
@@ -47,6 +73,3 @@ class ImageHandler:
         # Sauvegarder et forcer la régénération de la PhotoImage
         self.original = img_inversee
         self.tk = None
-
-
-            
