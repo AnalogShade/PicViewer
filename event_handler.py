@@ -15,6 +15,8 @@ class EventHandler:
         self.sync_press_ns = None         # timestamp haute résolution quand S est enfoncée
         self.sync_title_after_id = None   # id du after pour l'affichage live
         self.interrupt_play = False
+        self._main_backup = None
+        self._main_backup_current = None
         self._configurer_drag_and_drop()
 
     def connect_events(self):
@@ -148,36 +150,40 @@ class EventHandler:
                 pass
             self.play_after_id = None
 
-        # Si la sublist est maintenant vide -> restaurer la liste principale
+        # Si la sublist est maintenant vide -> restaurer la liste principale sauvegardée
         if not getattr(self.liste, "sub_list", None):
             self.liste.sub_list_playback = False
 
-            # reconstruire la liste principale à partir du dossier du fichier supprimé
-            main_list = []
-            if current_path:
+            # Annuler tout timer courant (évite callbacks sur état obsolète)
+            if getattr(self, "play_after_id", None) is not None:
                 try:
-                    folder = Path(current_path).parent
-                    extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
-                    main_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
+                    self.root.after_cancel(self.play_after_id)
                 except Exception:
-                    main_list = []
+                    pass
+                self.play_after_id = None
 
-            self.liste.image_list = main_list
+            # Restaurer exactement la liste principale sauvegardée
+            restored = self._main_backup if self._main_backup is not None else []
+            self.liste.image_list = list(restored)
 
-            # Choisir comme nouvel index l'élément *suivant* dans la liste principale
-            new_index = -1
-            if current_path and self.liste.image_list:
-                try:
-                    idx_in_main = self.liste.image_list.index(current_path)
-                    # aller à l'élément suivant ; wrap si nécessaire
-                    new_index = (idx_in_main + 1) % len(self.liste.image_list)
-                except ValueError:
-                    # le fichier n'est pas dans la liste principale => choisir 0
-                    new_index = 0
+            # Choisir comme nouvel index l’élément *suivant* dans la liste principale (si possible)
+            # 1) cible préférée = l’élément après current_path dans la main list
+            # 2) sinon = l’ancienne image principale sauvegardée
+            # 3) sinon = début de liste
+            target_next = None
+            if current_path and self.liste.image_list and current_path in self.liste.image_list:
+                idx_in_main = self.liste.image_list.index(current_path)
+                target_next = self.liste.image_list[(idx_in_main + 1) % len(self.liste.image_list)]
+
+            candidate = target_next or self._main_backup_current
+            if candidate in self.liste.image_list:
+                self.liste.current_index = self.liste.image_list.index(candidate)
             else:
-                new_index = 0 if self.liste.image_list else -1
+                self.liste.current_index = 0 if self.liste.image_list else -1
 
-            self.liste.current_index = new_index
+            # cleanup du backup
+            self._main_backup = None
+            self._main_backup_current = None
 
             # previous_index cohérent
             if self.liste.image_list and self.liste.current_index != -1:
@@ -185,22 +191,20 @@ class EventHandler:
             else:
                 self.liste.previous_index = -1
 
-            # afficher l'image sélectionnée (ou le hint si pas d'images)
+            # afficher immédiatement
             if self.liste.current_index != -1:
                 self.root.charger_image_courante()
+                if getattr(self.liste, "play_mode", False):
+                    try:
+                        self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+                    except Exception:
+                        self.play_after_id = None
             else:
                 self.ui.render_fit()
 
             self.root.title("PicDj — Mode normal restauré 📂")
-
-            # si on était en lecture, re-planifier depuis zéro (compteur réinitialisé)
-            if getattr(self.liste, "play_mode", False):
-                try:
-                    self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
-                except Exception:
-                    self.play_after_id = None
-
             return
+
 
         # --- Sinon, il reste des éléments dans la sublist : afficher la suivante immédiatement
         if self.liste.image_list:
@@ -490,7 +494,7 @@ class EventHandler:
         """
         Bascule la lecture de la sublist :
         - si on entre : on remplace image_list par sub_list et on affiche immédiatement ;
-        - si on sort  : on annule tout timer, restaure la liste principale et affiche immédiatement.
+        - si on sort  : on annule tout timer, RESTAURE la liste principale sauvegardée et on affiche immédiatement.
         """
         # Si la sublist est vide, on avertit et on s'en va
         if not self.liste.sub_list:
@@ -502,6 +506,10 @@ class EventHandler:
 
         # --- Entrer dans la sublist
         if self.liste.sub_list_playback:
+            # sauvegarder la liste principale et l’image courante pour restauration exacte
+            self._main_backup = list(self.liste.image_list)
+            self._main_backup_current = self.liste.get_current_path()
+
             # copie de sécurité de la sublist
             self.liste.image_list = list(self.liste.sub_list)
 
@@ -528,7 +536,7 @@ class EventHandler:
 
             return
 
-        # --- Sortir de la sublist : restaurer la liste principale immédiatement
+        # --- Sortir de la sublist : RESTAURER la liste principale immédiatement
         # annuler tout timer planifié (évite callbacks résiduels)
         if getattr(self, "play_after_id", None) is not None:
             try:
@@ -537,22 +545,22 @@ class EventHandler:
                 pass
             self.play_after_id = None
 
-        # Reconstituer la liste principale à partir du dossier de l'image courante
-        path = self.liste.get_current_path()
-        main_list = []
-        if path:
-            folder = Path(path).parent
-            extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
-            main_list = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions])
+        # Restaurer exactement la liste principale sauvegardée (append-only friendly)
+        restored = self._main_backup if self._main_backup is not None else []
+        self.liste.image_list = list(restored)
 
-        # Remplacer image_list par la liste principale
-        self.liste.image_list = main_list
-
-        # Positionner current_index sur la même image si possible, sinon 0 ou -1
-        if path and path in self.liste.image_list:
-            self.liste.current_index = self.liste.image_list.index(path)
+        # Retrouver l’image où on était (celle affichée dans la sublist si elle existe dans la principale),
+        # sinon revenir à l’ancienne image principale sauvegardée, sinon début de liste
+        cur = self.liste.get_current_path()
+        target = cur if (cur in self.liste.image_list) else self._main_backup_current
+        if target in self.liste.image_list:
+            self.liste.current_index = self.liste.image_list.index(target)
         else:
             self.liste.current_index = 0 if self.liste.image_list else -1
+
+        # nettoyage du backup
+        self._main_backup = None
+        self._main_backup_current = None
 
         # Afficher immédiatement la bonne image principale (si elle existe)
         if self.liste.current_index != -1:
@@ -566,6 +574,7 @@ class EventHandler:
             self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
 
         self.root.title("PicDj — Mode normal restauré 📂")
+
 
 
 
@@ -596,25 +605,29 @@ class EventHandler:
                 pass
             self.ui.hint_id = None
 
-        # reconstruire la liste des images depuis le dossier du fichier déposé
+        # APPEND-ONLY : ajouter le dossier complet à la fin de la liste principale (sans doublons)
         folder = path.parent
         extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
-        self.liste.image_list = sorted(
-            [p for p in folder.iterdir() if p.suffix.lower() in extensions]
-        )
 
-        # positionner current_index sur le fichier déposé (si présent)
+        # images triées du dossier déposé
+        new_images = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions], key=lambda x: x.name.lower())
+
+        # set pour éviter les doublons (Path est hashable)
+        existing = set(self.liste.image_list)
+        to_add = [p for p in new_images if p not in existing]
+        self.liste.image_list.extend(to_add)
+
+        # positionner current_index sur le fichier déposé:
+        #  - s'il était déjà présent, on pointe vers son index existant
+        #  - sinon, il vient d'être ajouté: on retrouve son index dans la liste
         try:
             self.liste.current_index = self.liste.image_list.index(path)
         except ValueError:
-            # cas improbable : le fichier ne se trouve pas (fallback)
-            self.liste.current_index = 0
+            # ultra improbable si le fichier n’est pas listable (garde-fou)
+            self.liste.current_index = (len(self.liste.image_list) - 1) if self.liste.image_list else -1
 
-        # previous_index cohérent
-        if self.liste.image_list:
-            self.liste.previous_index = (self.liste.current_index - 1) % len(self.liste.image_list)
-        else:
-            self.liste.previous_index = -1
+        # 🔧 RESYNC: très important pour éviter le saut bizarre au premier "Précédent"
+        self.liste.previous_index = self.liste.current_index
 
         # Annuler tout timer en cours (éventuel diaporama existant)
         if getattr(self, "play_after_id", None) is not None:
@@ -644,6 +657,7 @@ class EventHandler:
                 self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
             except Exception:
                 self.play_after_id = None
+
 
 
     def on_resize(self, event):
