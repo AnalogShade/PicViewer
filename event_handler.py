@@ -826,25 +826,46 @@ class EventHandler:
         folder = path.parent
         extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
 
-        # images triées du dossier déposé
-        new_images = sorted([p for p in folder.iterdir() if p.suffix.lower() in extensions], key=lambda x: x.name.lower())
+        # longueur avant ajout
+        base_len = len(self.liste.image_list)
 
-        # set pour éviter les doublons (Path est hashable)
+        # images triées du dossier déposé
+        new_images = sorted(
+            [p for p in folder.iterdir() if p.suffix.lower() in extensions],
+            key=lambda x: x.name.lower()
+        )
+
+        # éviter les doublons (Path est hashable)
         existing = set(self.liste.image_list)
         to_add = [p for p in new_images if p not in existing]
-        self.liste.image_list.extend(to_add)
 
-        # positionner current_index sur le fichier déposé:
-        #  - s'il était déjà présent, on pointe vers son index existant
-        #  - sinon, il vient d'être ajouté: on retrouve son index dans la liste
-        try:
-            self.liste.current_index = self.liste.image_list.index(path)
-        except ValueError:
-            # ultra improbable si le fichier n’est pas listable (garde-fou)
-            self.liste.current_index = (len(self.liste.image_list) - 1) if self.liste.image_list else -1
+        # append-only + positionnement EXACT sur l’élément déposé
+        if to_add:
+            self.liste.image_list.extend(to_add)
+            try:
+                # position exacte à l'intérieur du segment nouvellement ajouté
+                offset = to_add.index(path)
+                self.liste.current_index = base_len + offset
+            except ValueError:
+                # si le path était déjà présent (rare), retrouver son index global
+                try:
+                    self.liste.current_index = self.liste.image_list.index(path)
+                except ValueError:
+                    # garde-fou : se placer sur le début du segment ajouté
+                    self.liste.current_index = base_len if self.liste.image_list else -1
+        else:
+            # rien de nouveau : se placer sur l’élément existant correspondant
+            try:
+                self.liste.current_index = self.liste.image_list.index(path)
+            except ValueError:
+                # fallback: rester au dernier index connu si possible
+                self.liste.current_index = min(base_len - 1, len(self.liste.image_list) - 1)
 
-        # 🔧 RESYNC: très important pour éviter le saut bizarre au premier "Précédent"
-        self.liste.previous_index = self.liste.current_index
+        # 🔧 RESYNC déterministe : le tout 1er "Précédent" vise l’élément précédent global
+        if self.liste.image_list and self.liste.current_index != -1:
+            self.liste.previous_index = (self.liste.current_index - 1) % len(self.liste.image_list)
+        else:
+            self.liste.previous_index = -1
 
         # Annuler tout timer en cours (éventuel diaporama existant)
         if getattr(self, "play_after_id", None) is not None:
@@ -854,26 +875,26 @@ class EventHandler:
                 pass
             self.play_after_id = None
 
-        # afficher immédiatement l'image courante (celle que tu as déposée)
-        # (PicDj.charger_image_courante / UI.render_fit gèrent l'affichage proprement)
+        # afficher immédiatement l'image courante (celle réellement déposée)
         try:
-            # si tu veux utiliser la méthode centrale du root (PicDj) :
             self.root.charger_image_courante()
         except Exception:
-            # fallback : faire comme avant (charger via ih + render_fit)
+            # fallback : recharger direct et rendre
             try:
                 self.ih.charger(path)
+                if getattr(self.root, "inversion_colors_active", False):
+                    self.ih.invert_colors()
                 self.ui.render_fit()
             except Exception:
                 pass
 
         # si on est en mode lecture, re-planifier la suite à partir de cette image
-        if self.liste.play_mode:
-            # on planifie un nouveau timer démarrant à zéro (compteur réinitialisé)
+        if getattr(self.liste, "play_mode", False):
             try:
                 self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
             except Exception:
                 self.play_after_id = None
+
 
 
 
