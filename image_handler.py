@@ -39,12 +39,27 @@ class ImageHandler:
         self.tk = None
 
     def redimensionner(self, largeur, hauteur):
-        if self.original:
-            copie = self.original.copy()
+        if not self.original:
+            return None
+
+        img = self.original
+        w, h = img.size
+
+        # Si l'image est plus grande que le canvas dans au moins une dimension :
+        # on garde ton comportement actuel avec thumbnail
+        if w > largeur or h > hauteur:
+            copie = img.copy()
             copie.thumbnail((largeur, hauteur), PILImage.LANCZOS)
-            self.tk = ImageTk.PhotoImage(copie)
-            return self.tk
-        return None
+        else:
+            # Ici l'image est plus petite que le canvas dans les deux sens
+            # On l'AGRANDIT en respectant le ratio
+            scale = min(largeur / w, hauteur / h)
+            new_w = int(w * scale)
+            new_h = int(h * scale)
+            copie = img.resize((new_w, new_h), PILImage.LANCZOS)
+
+        self.tk = ImageTk.PhotoImage(copie)
+        return self.tk
 
     def invert_colors(self, event=None):
         # Pas d'image -> rien à faire
