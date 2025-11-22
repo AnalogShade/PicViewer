@@ -780,14 +780,23 @@ class EventHandler:
                 pass
             self.play_after_id = None
 
+        # IMPORTANT : mémoriser l'image courante dans la sublist AVANT de restaurer
+        current_sub_path = self.liste.get_current_path()
+
         # Restaurer exactement la liste principale sauvegardée (append-only friendly)
         restored = self._main_backup if self._main_backup is not None else []
         self.liste.image_list = list(restored)
 
-        # Retrouver l’image où on était (celle affichée dans la sublist si elle existe dans la principale),
-        # sinon revenir à l’ancienne image principale sauvegardée, sinon début de liste
-        cur = self.liste.get_current_path()
-        target = cur if (cur in self.liste.image_list) else self._main_backup_current
+        # Retrouver l’image où on était :
+        # 1) si current_sub_path existe dans la liste principale -> on la cible
+        # 2) sinon -> on revient à l’ancienne image principale sauvegardée
+        # 3) sinon -> début de liste
+        target = None
+        if current_sub_path and (current_sub_path in self.liste.image_list):
+            target = current_sub_path
+        elif self._main_backup_current and (self._main_backup_current in self.liste.image_list):
+            target = self._main_backup_current
+
         if target in self.liste.image_list:
             self.liste.current_index = self.liste.image_list.index(target)
         else:
