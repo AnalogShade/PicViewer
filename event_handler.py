@@ -40,6 +40,7 @@ class EventHandler:
 
         self.root.bind("<Left>", self.afficher_image_précédente)
         self.root.bind("<Right>", self.afficher_image_suivante)
+        self.root.bind("<Tab>", self.afficher_image_suivante)
         self.root.bind("<space>", self.toggle_play_mode)
         self.root.bind("<Key>", self.changer_vitesse_diaporama)
         
@@ -450,6 +451,7 @@ class EventHandler:
         self.liste.current_index = self.liste.get_next_index()
         self.root.charger_image_courante()
         self._reset_play_timer()
+        return "break"   # ← Empêche Tab de changer le focus
 
     def afficher_image_précédente(self, event=None):
         if not self.liste.image_list:
