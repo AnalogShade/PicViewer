@@ -1,6 +1,8 @@
 
 from tkinterdnd2 import DND_FILES
 import time
+from urllib.parse import unquote
+from pathlib import Path
 
 class EventHandler:
     def __init__(self, root, ui, image_handler, liste):
@@ -826,6 +828,68 @@ class EventHandler:
 
     def on_drop(self, event):
         self._focus_app()
+
+        # --- NOUVEAU : support multi-fichiers (ordre de sélection respecté) ---
+        try:
+            items = list(self.root.tk.splitlist(event.data))
+        except Exception:
+            items = [event.data]
+
+        # Si plusieurs fichiers ont été droppés, on gère ici et on sort
+        if len(items) > 1:
+            def clean_one(raw: str) -> Path:
+                s = (raw or "").strip().strip("{}")
+                s = s.replace("file:///", "")
+                s = unquote(s)
+                return Path(s)
+
+            paths = []
+            seen = set()
+            for raw in items:
+                p = clean_one(raw)
+                if p.exists() and p.is_file():
+                    rp = p.resolve()
+                    if rp not in seen:
+                        seen.add(rp)
+                        paths.append(p)
+
+            if not paths:
+                self.root.title("PicDj — fichier(s) introuvable(s)")
+                return
+
+            # Ici: on respecte EXACTEMENT l'ordre reçu (donc ton ordre de sélection)
+            self.liste.image_list = paths
+            self.liste.current_index = 0
+            self.liste.previous_index = -1
+            self.liste.path = paths[0]
+
+            # Annuler timer éventuel
+            if getattr(self, "play_after_id", None) is not None:
+                try:
+                    self.root.after_cancel(self.play_after_id)
+                except Exception:
+                    pass
+                self.play_after_id = None
+
+            # Afficher immédiatement la première image de la sélection
+            try:
+                self.root.charger_image_courante()
+            except Exception:
+                pass
+
+            # Si on est en mode lecture, repartir sur cette sélection
+            if getattr(self.liste, "play_mode", False):
+                try:
+                    self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+                except Exception:
+                    self.play_after_id = None
+
+            self.root.title(f"PicDj — Sélection ({len(paths)} fichiers)")
+            return
+
+        # --- Sinon : 1 seul fichier => TON COMPORTEMENT ACTUEL INCHANGÉ ---
+
+
         # tenter d'extraire le path via la logique existante de Liste
         if not self.liste.set_path(event.data):
             self.root.title("PicDj — fichier introuvable")
