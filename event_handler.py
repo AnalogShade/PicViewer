@@ -450,15 +450,29 @@ class EventHandler:
         if not self.liste.image_list:
             return
         self.liste.previous_index = self.liste.current_index
-        self.liste.current_index = self.liste.get_next_index()
+
+        # ✅ Si une boucle est active, navigation manuelle reste dans la boucle
+        if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+            cur = int(self.liste.current_index)
+            self.liste.current_index = self._loop_manual_next_prev(cur, +1)
+        else:
+            self.liste.current_index = self.liste.get_next_index()
+
         self.root.charger_image_courante()
         self._reset_play_timer()
-        return "break"   # ← Empêche Tab de changer le focus
+        return "break"
 
     def afficher_image_précédente(self, event=None):
         if not self.liste.image_list:
             return
-        self.liste.current_index = self.liste.get_previous_index()
+
+        # ✅ Si une boucle est active, navigation manuelle reste dans la boucle
+        if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+            cur = int(self.liste.current_index)
+            self.liste.current_index = self._loop_manual_next_prev(cur, -1)
+        else:
+            self.liste.current_index = self.liste.get_previous_index()
+
         self.root.charger_image_courante()
         self._reset_play_timer()
 
@@ -1341,6 +1355,65 @@ class EventHandler:
             self._reset_play_timer()
 
         self.root.title("PicDj — Boucle arrêtée" + (f" (touche {key})" if key else ""))
+
+    def _loop_manual_next_prev(self, cur: int, direction: int) -> int:
+        """
+        direction = +1 (suivant) ou -1 (précédent)
+        Retourne le prochain index en restant STRICTEMENT dans la boucle active.
+        Supporte aussi le cas start > end (boucle qui wrap).
+        """
+        if self.active_loop_key is None or self.active_loop_key not in self.loop_bindings:
+            return cur
+
+        n = len(self.liste.image_list)
+        if n <= 0:
+            return cur
+
+        data = self.loop_bindings[self.active_loop_key]
+        start = max(0, min(int(data["start"]), n - 1))
+        end   = max(0, min(int(data["end"]),   n - 1))
+
+        # Cas simple : segment linéaire
+        if start <= end:
+            if cur < start or cur > end:
+                return start  # si on est hors boucle, on recolle au début
+            nxt = cur + direction
+            if nxt > end:
+                return start
+            if nxt < start:
+                return end
+            return nxt
+
+        # Cas wrap : segment = [start..n-1] U [0..end]
+        in_loop = (cur >= start) or (cur <= end)
+        if not in_loop:
+            return start
+
+        nxt = cur + direction
+        if direction > 0:
+            # avancer
+            if cur >= start and cur < n - 1:
+                return nxt
+            if cur == n - 1:
+                return 0 if end >= 0 else start
+            # cur dans [0..end]
+            if cur < end:
+                return nxt
+            if cur == end:
+                return start
+        else:
+            # reculer
+            if cur > 0 and cur <= end:
+                return nxt
+            if cur == 0:
+                return n - 1
+            # cur dans [start..n-1]
+            if cur > start:
+                return nxt
+            if cur == start:
+                return end
+
+        return cur
 
 
 
