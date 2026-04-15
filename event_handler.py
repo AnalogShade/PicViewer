@@ -3,6 +3,7 @@ from tkinterdnd2 import DND_FILES
 import time
 from urllib.parse import unquote
 from pathlib import Path
+import shutil
 
 class EventHandler:
     def __init__(self, root, ui, image_handler, liste):
@@ -62,6 +63,7 @@ class EventHandler:
         self.root.bind("I", self.touche_inverser)
         self.root.bind("x", self.vider_liste)
         self.root.bind("X", self.vider_liste)
+        self.root.bind("<BackSpace>", self.remove_and_discard_image)
         self.root.bind("h", self.toggle_keyboard_shortcuts)
         self.root.bind("H", self.toggle_keyboard_shortcuts)
         self.root.bind("<KeyRelease-Shift_L>", self.toggle_reverse_flag)
@@ -1415,7 +1417,135 @@ class EventHandler:
 
         return cur
 
+    def remove_and_discard_image(self, event=None):
+        if not getattr(self.liste, "image_list", None) or self.liste.current_index == -1:
+            return "break"
 
+        idx = int(self.liste.current_index)
+        try:
+            current_path = self.liste.image_list[idx]
+        except Exception:
+            return "break"
 
+        # 1. Déplacer le fichier physiquement
+        try:
+            rebus_dir = current_path.parent / "rebus"
+            rebus_dir.mkdir(parents=True, exist_ok=True)
+            new_path = rebus_dir / current_path.name
+            shutil.move(str(current_path), str(new_path))
+        except Exception as e:
+            self.root.title(f"Erreur Rebus : {e}")
+            return "break"
+
+        # 2. Retirer de la sub_list si présente
+        if getattr(self.liste, "sub_list", None) and current_path in self.liste.sub_list:
+            try:
+                self.liste.sub_list.remove(current_path)
+            except ValueError:
+                pass
+
+        # 3. Retirer de la image_list (la liste courante visible)
+        try:
+            if 0 <= idx < len(self.liste.image_list) and self.liste.image_list[idx] == current_path:
+                del self.liste.image_list[idx]
+            else:
+                if current_path in self.liste.image_list:
+                    self.liste.image_list.remove(current_path)
+        except Exception:
+            pass
+
+        # Si le mode sublist est actif mais qu'on a un backup principal
+        if getattr(self, "_main_backup", None) and current_path in self._main_backup:
+            try:
+                self._main_backup.remove(current_path)
+            except ValueError:
+                pass
+
+        # 4. Ajuster les index dans les loops (self.loop_bindings)
+        to_delete_loops = []
+        n = len(self.liste.image_list) # nouvelle taille
+        
+        for key, data in list(self.loop_bindings.items()):
+            try:
+                start = data["start"]
+                end = data["end"]
+                
+                # size before we deleted
+                if start <= end:
+                    size = end - start + 1
+                else:
+                    size = (n + 1) - start + end + 1
+                    
+                if size <= 1 and (idx == start or idx == end):
+                    to_delete_loops.append(key)
+                    continue
+                    
+                new_start = start - 1 if start > idx else start
+                
+                new_end = end
+                if end > idx:
+                    new_end -= 1
+                elif end == idx:
+                    new_end -= 1
+                    if new_end < 0:
+                        if start <= end: 
+                            pass # Caught by size <= 1 normally
+                        else:
+                            # Wrap around went past 0
+                            new_end = n - 1
+                
+                # Reclamp limits
+                new_start = max(0, min(new_start, n - 1 if n > 0 else 0))
+                new_end = max(0, min(new_end, n - 1 if n > 0 else 0))
+                
+                data["start"] = new_start
+                data["end"] = new_end
+            except Exception:
+                pass
+                
+        for k in to_delete_loops:
+            del self.loop_bindings[k]
+            if self.active_loop_key == k:
+                self._deactivate_loop()
+
+        # 5. Stopper timers existants
+        if getattr(self, "play_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self.play_after_id)
+            except Exception:
+                pass
+            self.play_after_id = None
+
+        # 6. Gérer l'affichage de l'image suivante
+        if n == 0:
+            self.liste.current_index = -1
+            self.root.title("PicDj — Rebus (Plus d'images)")
+            try:
+                self.ih.original = None
+                self.ih.tk = None
+                self.ui.render_fit()
+            except Exception:
+                pass
+            return "break"
+
+        new_idx = idx if idx < n else 0
+        self.liste.current_index = new_idx
+        self.liste.previous_index = (new_idx - 1) % n
+
+        # Afficher la nouvelle image
+        try:
+            self.root.charger_image_courante()
+            self.root.title(f"PicDj — L'image a été déplacée dans 'rebus' 🗑️")
+        except Exception:
+            pass
+
+        # Repartir la lecture si elle était active
+        if getattr(self.liste, "play_mode", False):
+            try:
+                self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+            except Exception:
+                self.play_after_id = None
+
+        return "break"
 
     
