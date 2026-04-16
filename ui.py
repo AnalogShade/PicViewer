@@ -1,10 +1,23 @@
 import tkinter as tk
+from pathlib import Path
+from PIL import Image as PILImage, ImageTk
+import sys
+import os
+
+def resource_path(relative_path):
+    try:
+        base_path = sys._MEIPASS
+    except Exception:
+        base_path = os.path.abspath(".")
+    return Path(base_path) / relative_path
 
 class UI:
     def __init__(self, root):
         self.root = root
         self.fullscreen = False
         self.hint_id = None
+        self.logo_id = None
+        self.logo_tk_image = None
 
         # initialisations pour éviter les AttributeError
         self.image_id = None
@@ -32,22 +45,40 @@ class UI:
         """
         canvas = self.canvas
 
-        # supprimer ancien hint si présent
+        # supprimer ancien hint et logo si présent
         try:
             if getattr(self, "hint_id", None) is not None:
                 canvas.delete(self.hint_id)
                 self.hint_id = None
+            if getattr(self, "logo_id", None) is not None:
+                canvas.delete(self.logo_id)
+                self.logo_id = None
+                self.logo_tk_image = None
         except Exception:
             pass
-
-        # texte principal + sous-texte (séparés par \n)
-        text = "Drag & drop an image here\nPress H to show keyboard shortcuts"
 
         # coordonnées centrales
         w = max(1, canvas.winfo_width())
         h = max(1, canvas.winfo_height())
         x = w // 2
         y = h // 2
+
+        # Charger et afficher le logo en arrière-plan
+        logo_path = resource_path("assets/PicDJ.png")
+        if logo_path.exists():
+            try:
+                pil_logo = PILImage.open(logo_path).convert("RGBA")
+                self.logo_tk_image = ImageTk.PhotoImage(pil_logo)
+                self.logo_id = canvas.create_image(
+                    x, y,
+                    image=self.logo_tk_image,
+                    anchor="center"
+                )
+            except Exception:
+                pass
+
+        # texte principal + sous-texte (séparés par \n)
+        text = "Drag & drop an image here\nPress H to show keyboard shortcuts"
 
         # créer le texte centré ; justify="center" permet d'aligner chaque ligne au centre
         # width optionnel : si tu veux limiter la largeur et forcer un wrap, donne une valeur (ex: int(w*0.6))
@@ -71,6 +102,8 @@ class UI:
     def _center_hint(self):
         w = self.canvas.winfo_width()
         h = self.canvas.winfo_height()
+        if getattr(self, "logo_id", None) is not None:
+            self.canvas.coords(self.logo_id, w / 2, h / 2)
         if self.hint_id is not None:
             self.canvas.coords(self.hint_id, w / 2, h / 2)
 
@@ -247,13 +280,21 @@ class UI:
             self._center_hint()
             return
 
-        # S'il y a une image à afficher, on supprime le hint pour éviter qu'il ne transparaisse
+        # S'il y a une image à afficher, on supprime le hint et le logo pour éviter qu'il ne transparaisse
         if getattr(self, "hint_id", None) is not None:
             try:
                 self.canvas.delete(self.hint_id)
             except Exception:
                 pass
             self.hint_id = None
+            
+        if getattr(self, "logo_id", None) is not None:
+            try:
+                self.canvas.delete(self.logo_id)
+            except Exception:
+                pass
+            self.logo_id = None
+            self.logo_tk_image = None
 
         cw = max(1, self.canvas.winfo_width())
         ch = max(1, self.canvas.winfo_height())

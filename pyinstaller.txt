@@ -1,2 +1,2 @@
-pyinstaller --onefile --windowed pic_dj.py
+pyinstaller --onefile --windowed --icon="assets/PicDJ.ico" --add-data "assets;assets" --collect-data tkinterdnd2 -n PicViewer_App pic_dj.py
 pause

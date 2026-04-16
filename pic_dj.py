@@ -1,5 +1,7 @@
 #PicDj.py
 
+import sys
+import os
 from tkinterdnd2 import TkinterDnD
 from liste import Liste
 from ui import UI
@@ -7,12 +9,29 @@ from pathlib import Path
 from image_handler import ImageHandler
 from event_handler import EventHandler
 
+def resource_path(relative_path):
+    """ Get absolute path to resource, works for dev and for PyInstaller """
+    try:
+        # PyInstaller creates a temp folder and stores path in _MEIPASS
+        base_path = sys._MEIPASS
+    except Exception:
+        base_path = os.path.abspath(".")
+    return os.path.join(base_path, relative_path)
+
 class PicDj(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
         self.initialise_variables()
         self.create_components()
         self.eh.connect_events()
+        
+        # Charger l'icône personnalisée
+        icon_path = resource_path("assets/PicDJ.ico")
+        if os.path.exists(icon_path):
+            try:
+                self.iconbitmap(icon_path)
+            except Exception:
+                pass
 
     def initialise_variables(self):
         self.delai_min = 1
