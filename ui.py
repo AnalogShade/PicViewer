@@ -112,59 +112,79 @@ class UI:
             except Exception:
                 pass
 
-            # canvas vide pour dessiner plus tard
-            canvas = tk.Canvas(overlay, highlightthickness=0, bg="#000000", bd=0)
-            canvas.pack(fill="both", expand=True)
-            # --- minimal text inside overlay (centered multiline)
+            # container text widget avec scrollbar au lieu d'un canvas
+            container = tk.Frame(overlay, bg="#000000")
+            container.pack(fill="both", expand=True, padx=40, pady=40)
+            
+            scrollbar = tk.Scrollbar(container)
+            scrollbar.pack(side="right", fill="y")
+            
+            text_widget = tk.Text(
+                container, 
+                bg="#000000", 
+                fg="white", 
+                font=("Segoe UI", 13), 
+                wrap="word", 
+                bd=0, 
+                highlightthickness=0, 
+                yscrollcommand=scrollbar.set
+            )
+            text_widget.pack(side="left", fill="both", expand=True)
+            scrollbar.config(command=text_widget.yview)
+
             shortcuts_text = (
-                "Keyboard shortcuts\n\n"
-                "H : Toggle keyboard shortcuts overlay\n"
-                "Left / Right : Previous / Next image\n"
-                "Mouse wheel : Previous / Next image\n"
-                "Space : Play / Pause slideshow\n"
-                "Shift : toggle reverse play\n"
-                "Enter / Double-click / Esc : Toggle fullscreen\n"
-                "1-9 : Set slideshow speed (seconds per image)\n"
-                "+ / - : Faster / Slower\n"
+                "Keyboard Shortcuts\n\n"
+                
+                "=== Navigation & Display ===\n"
+                "Left / Right (or Tab) : Previous / Next Image\n"
+                "Mouse wheel : Previous / Next Image\n"
+                "Enter / Double-click / Esc : Toggle Fullscreen\n"
+                "X : Clear list / Empty player\n"
+                "Backspace : Discard current image (move to 'rebus' folder)\n\n"
+                
+                "=== Slideshow (Auto Play) ===\n"
+                "Space : Play / Pause\n"
+                "1 to 9 (Top Row) : Set absolute speed (1 to 9 seconds per image)\n"
+                "Numpad + / - : Accelerate / Decelerate slideshow speed\n"
+                "Shift (release) : Toggle reverse play\n"
                 "R : Toggle random play\n"
-                "A : Add/remove from sublist (when in sublist playback)\n"
-                "S (hold): set playback speed based on how long you hold the key\n"
-                "L : Toggle sublist playback\n"
-                "I : Invert colors\n"
-                "X : Clear image list\n\n"
-                "Press H to close\n"
-
-                "Press / to toggle ping pong loop\n"
+                "/ (or Numpad Divide) : Toggle Ping-Pong loop mode\n"
+                "S (hold and release) : Tap-tempo (set speed based on hold duration)\n\n"
+                
+                "=== Sublist ===\n"
+                "A : Add/remove current image from sublist\n"
+                "L : Toggle sublist playback\n\n"
+                
+                "=== Video Loops (Numpad) ===\n"
+                "Numpad 0 (or Insert) : Arm a video loop recording.\n"
+                "   (1. Navigate to the start of the sequence, \n"
+                "    2. Press Numpad 0,\n"
+                "    3. Navigate to the end of the sequence, \n"
+                "    4. Press Numpad 1 to 9 to save)\n"
+                "Numpad 1 to 9 : Play or navigate within a saved loop.\n"
+                "Numpad . (or Delete) : Exit active loop and resume normal playback.\n\n"
+                
+                "=== Misc ===\n"
+                "I : Invert image colors (negative)\n"
+                "H : Show / Hide this help screen\n\n"
+                
+                "Press H or Esc to close this screen."
             )
 
-            # position initial au centre et créer le texte
-            w = max(1, canvas.winfo_width())
-            h = max(1, canvas.winfo_height())
-            text_id = canvas.create_text(
-                w // 2, h // 2,
-                text=shortcuts_text,
-                anchor="center",
-                justify="center",
-                font=("Segoe UI", 13),
-                fill="white",
-                width=int(w * 0.7)  # limite la largeur pour que ça wrap proprement
-            )
-
-            # stocker l'id pour pouvoir le repositionner ou supprimer si besoin
-            self.shortcuts_overlay_text_id = text_id
-
-            # repositionner automatiquement quand la taille change (simple)
-            def _recenter_text(evt):
-                try:
-                    canvas.coords(self.shortcuts_overlay_text_id, evt.width // 2, evt.height // 2)
-                except Exception:
-                    pass
-
-            canvas.bind("<Configure>", _recenter_text)
+            text_widget.insert("1.0", shortcuts_text)
+            
+            # Centrer le texte
+            text_widget.tag_configure("center", justify="center")
+            text_widget.tag_configure("title", font=("Segoe UI", 16, "bold"), justify="center")
+            text_widget.tag_add("center", "1.0", "end")
+            text_widget.tag_add("title", "1.0", "1.end") # Première ligne en gras
+            
+            # Désactiver l'édition
+            text_widget.configure(state="disabled")
 
             # stocker références utiles
             self.shortcuts_overlay = overlay
-            self.shortcuts_overlay_canvas = canvas
+            self.shortcuts_overlay_canvas = container
 
             # petit bind pour fermer aussi avec Escape (optionnel)
             overlay.bind("<Escape>", lambda e: self.toggle_shortcuts_overlay())
@@ -221,9 +241,19 @@ class UI:
         # Protection : s'assurer que le ImageHandler est disponible
         ih = getattr(self.root, "ih", None)
         if ih is None or getattr(ih, "original", None) is None:
-            # Rien à afficher — on garde le hint centré
+            # Rien à afficher — on affiche le hint d'accueil et on le centre
+            if getattr(self, "hint_id", None) is None:
+                self._afficher_texte_hint()
             self._center_hint()
             return
+
+        # S'il y a une image à afficher, on supprime le hint pour éviter qu'il ne transparaisse
+        if getattr(self, "hint_id", None) is not None:
+            try:
+                self.canvas.delete(self.hint_id)
+            except Exception:
+                pass
+            self.hint_id = None
 
         cw = max(1, self.canvas.winfo_width())
         ch = max(1, self.canvas.winfo_height())
@@ -231,6 +261,8 @@ class UI:
         # redimensionner via le ImageHandler du root
         tk_image = ih.redimensionner(cw, ch)
         if tk_image is None:
+            if getattr(self, "hint_id", None) is None:
+                self._afficher_texte_hint()
             self._center_hint()
             return
 
