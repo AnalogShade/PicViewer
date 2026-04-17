@@ -8,6 +8,7 @@ from ui import UI
 from pathlib import Path
 from image_handler import ImageHandler
 from event_handler import EventHandler
+from musique import MusicManager
 
 def resource_path(relative_path):
     """ Get absolute path to resource, works for dev and for PyInstaller """
@@ -42,7 +43,8 @@ class PicDj(TkinterDnD.Tk):
         self.ui = UI(self) 
         self.ih = ImageHandler()
         self.liste = Liste()
-        self.eh = EventHandler(self, self.ui, self.ih, self.liste)
+        self.music_manager = MusicManager(self)
+        self.eh = EventHandler(self, self.ui, self.ih, self.liste, self.music_manager)
         
         
     def charger_image_depuis_index(self):

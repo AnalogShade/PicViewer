@@ -6,11 +6,12 @@ from pathlib import Path
 import shutil
 
 class EventHandler:
-    def __init__(self, root, ui, image_handler, liste):
+    def __init__(self, root, ui, image_handler, liste, music_manager=None):
         self.root = root
         self.ui = ui
         self.ih = image_handler
         self.liste = liste
+        self.music_manager = music_manager
         self.play_after_id = None
         self.play_elapsed = 0        # temps écoulé (ms) depuis le début du compteur
         self.play_start_time = None  # timestamp du début du cycle courant
@@ -45,6 +46,8 @@ class EventHandler:
         self.root.bind("<Right>", self.afficher_image_suivante)
         self.root.bind("<Tab>", self.afficher_image_suivante)
         self.root.bind("<space>", self.toggle_play_mode)
+        self.root.bind("<Prior>", lambda e: self.music_manager.play_previous() if getattr(self, "music_manager", None) else None)
+        self.root.bind("<Next>", lambda e: self.music_manager.play_next() if getattr(self, "music_manager", None) else None)
         self.root.bind("<Key>", self.changer_vitesse_diaporama)
         
         
@@ -482,6 +485,8 @@ class EventHandler:
         self.liste.play_mode = not self.liste.play_mode
         if self.liste.play_mode:
             self.root.title("PicDj — Lecture en cours ▶️")
+            if getattr(self, "music_manager", None):
+                self.music_manager.unpause()
             # remettre le compteur à zéro et mémoriser le timestamp de départ
             self.play_elapsed = 0
             self.play_start_time = time.time()
@@ -501,6 +506,8 @@ class EventHandler:
                 self.play_after_id = None
         else:
             self.root.title("PicDj — Lecture arrêtée ⏹️")
+            if getattr(self, "music_manager", None):
+                self.music_manager.pause()
             if self.play_after_id is not None:
                 try:
                     self.root.after_cancel(self.play_after_id)
@@ -850,19 +857,46 @@ class EventHandler:
     def on_drop(self, event):
         self._focus_app()
 
-        # --- NOUVEAU : support multi-fichiers (ordre de sélection respecté) ---
         try:
             items = list(self.root.tk.splitlist(event.data))
         except Exception:
             items = [event.data]
 
-        # Si plusieurs fichiers ont été droppés, on gère ici et on sort
+        def clean_one(raw: str) -> Path:
+            s = (raw or "").strip().strip("{}")
+            s = s.replace("file:///", "")
+            return Path(unquote(s))
+
+        music_exts = {".mp3", ".wav", ".ogg", ".flac"}
+        music_paths = []
+        img_items = []
+        seen = set()
+
+        for raw in items:
+            p = clean_one(raw)
+            if p.exists() and p.is_file():
+                rp = p.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    if p.suffix.lower() in music_exts:
+                        music_paths.append(p)
+                    else:
+                        img_items.append(raw)
+
+        if music_paths and getattr(self, "music_manager", None):
+            self.music_manager.add_tracks(music_paths, auto_play=getattr(self.liste, "play_mode", False))
+
+        if not img_items:
+            if music_paths:
+                self.root.title(f"PicDj — {len(music_paths)} audio ajouté(s)")
+            else:
+                self.root.title("PicDj — fichier(s) introuvable(s)")
+            return
+
+        items = img_items
+
+        # Si plusieurs fichiers images ont été droppés, on gère ici et on sort
         if len(items) > 1:
-            def clean_one(raw: str) -> Path:
-                s = (raw or "").strip().strip("{}")
-                s = s.replace("file:///", "")
-                s = unquote(s)
-                return Path(s)
 
             paths = []
             seen = set()
@@ -912,7 +946,7 @@ class EventHandler:
 
 
         # tenter d'extraire le path via la logique existante de Liste
-        if not self.liste.set_path(event.data):
+        if not self.liste.set_path(items[0]):
             self.root.title("PicDj — fichier introuvable")
             return
 

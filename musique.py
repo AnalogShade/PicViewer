@@ -1,0 +1,116 @@
+import pygame
+from pathlib import Path
+
+class MusicManager:
+    def __init__(self, root):
+        self.root = root
+        self.playlist = []
+        self.current_index = -1
+        self.is_paused = False  # Track pause state explicitly
+        
+        # Initialize pygame mixer securely
+        try:
+            pygame.mixer.init()
+            self._mixer_ready = True
+        except Exception as e:
+            print(f"Erreur d'initialisation de Pygame Mixer: {e}")
+            self._mixer_ready = False
+
+        # Set up a polling loop to cleanly move to next track when a song ends
+        if self._mixer_ready:
+            self._intentional_stop = False
+            self._poll_music_events()
+
+    def _poll_music_events(self):
+        """Poll get_busy to detect when a song finishes naturally."""
+        if self._mixer_ready and self.current_index != -1:
+            if not self.is_paused and not self._intentional_stop:
+                if not pygame.mixer.music.get_busy():
+                    # Song ended naturally (or failed), play the next one
+                    self.play_next()
+                    
+        # Schedule the next poll
+        if hasattr(self, 'root') and self.root:
+            self.root.after(500, self._poll_music_events)
+
+    def add_tracks(self, tracks: list[Path], auto_play: bool = False):
+        if not self._mixer_ready or not tracks:
+            return
+            
+        was_empty = (len(self.playlist) == 0)
+        self.playlist.extend(tracks)
+        
+        # If it was empty, select the newly added first track
+        if was_empty:
+            self.current_index = 0
+            if auto_play:
+                self.play_track(self.current_index)
+        else:
+            # If auto_play is on and nothing was playing, start the newly added batch
+            if auto_play and not pygame.mixer.music.get_busy() and not self.is_paused:
+                self.current_index = len(self.playlist) - len(tracks)
+                self.play_track(self.current_index)
+
+    def play_track(self, index: int):
+        if not self._mixer_ready or not self.playlist:
+            return
+            
+        if 0 <= index < len(self.playlist):
+            self.current_index = index
+            try:
+                # Load and play
+                pygame.mixer.music.load(str(self.playlist[self.current_index]))
+                pygame.mixer.music.play()
+                self.is_paused = False
+                self._intentional_stop = False
+                # Optionally notify UI
+                print(f"Playing music: {self.playlist[self.current_index].name}")
+            except Exception as e:
+                print(f"Erreur de lecture de la piste: {e}")
+                # Skip to next if it fails?
+                # self.play_next()
+
+    def play_next(self):
+        if not self.playlist:
+            return
+        
+        self.current_index = (self.current_index + 1) % len(self.playlist)
+        self.play_track(self.current_index)
+
+    def play_previous(self):
+        if not self.playlist:
+            return
+            
+        self.current_index = (self.current_index - 1) % len(self.playlist)
+        self.play_track(self.current_index)
+
+    def pause(self):
+        if not self._mixer_ready:
+            return
+        pygame.mixer.music.pause()
+        self.is_paused = True
+
+    def unpause(self):
+        """Resume playback or start if stopped but tracks exist."""
+        if not self._mixer_ready or not self.playlist:
+            return
+            
+        # If we have tracks but haven't started playing any yet
+        if self.current_index == -1:
+            self.play_next()
+            return
+            
+        # Unpause
+        pygame.mixer.music.unpause()
+        self.is_paused = False
+        
+        # If it wasn't paused but stopped natively, restart it
+        if not pygame.mixer.music.get_busy():
+            self.play_track(self.current_index)
+
+    def stop(self):
+        if not self._mixer_ready:
+            return
+        self._intentional_stop = True
+        pygame.mixer.music.stop()
+        self.is_paused = False
