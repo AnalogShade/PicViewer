@@ -751,6 +751,11 @@ class EventHandler:
         - si on entre : on remplace image_list par sub_list et on affiche immédiatement ;
         - si on sort  : on annule tout timer, RESTAURE la liste principale sauvegardée et on affiche immédiatement.
         """
+        # Bloquer le passage en sublist si une boucle est active
+        if self.active_loop_key is not None:
+            self.root.title("PicDj — Quittez d'abord la boucle (.)")
+            return "break"
+
         # Si la sublist est vide, on avertit et on s'en va
         if not self.liste.sub_list:
             self.root.title("PicDj — Sublist vide")
@@ -1176,6 +1181,11 @@ class EventHandler:
 
     def _on_kp0_start_record(self, event=None):
         """KP_0 : arme l'enregistrement (la prochaine pression 1..9 marque le début)."""
+        # Impossible de créer des boucles depuis la sublist
+        if getattr(self.liste, "sub_list_playback", False):
+            self.root.title("PicDj — Action impossible (mode sublist)")
+            return "break"
+
         self.loop_recording = True
         self.loop_record_key = None
         self.loop_start_index = None
@@ -1193,6 +1203,11 @@ class EventHandler:
             si boucle existe => (re)lancer depuis le début (même si elle joue déjà)
             sinon => message 'aucune boucle'
         """
+        # Impossible d'utiliser les boucles depuis la sublist
+        if getattr(self.liste, "sub_list_playback", False):
+            self.root.title("PicDj — Action impossible (mode sublist)")
+            return "break"
+
         if not getattr(self.liste, "image_list", None):
             self.root.title("PicDj — Aucune image")
             return "break"
