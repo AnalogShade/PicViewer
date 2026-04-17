@@ -38,6 +38,7 @@ class PicDj(TkinterDnD.Tk):
         self.delai_min = 1
         self.ih_id = None
         self.inversion_colors_active = False
+        self._base_title = "PicDj"
 
     def create_components(self):
         self.ui = UI(self) 
@@ -46,6 +47,23 @@ class PicDj(TkinterDnD.Tk):
         self.music_manager = MusicManager(self)
         self.eh = EventHandler(self, self.ui, self.ih, self.liste, self.music_manager)
         
+    def title(self, string=None):
+        if string is None:
+            return super().title()
+        
+        self._base_title = string
+        audio_info = ""
+        
+        if hasattr(self, 'music_manager') and self.music_manager and getattr(self.music_manager, 'playlist', None):
+            idx = getattr(self.music_manager, 'current_index', -1)
+            if 0 <= idx < len(self.music_manager.playlist):
+                track_name = self.music_manager.playlist[idx].name
+                audio_info = f" 🎵 {track_name}"
+                
+        super().title(f"{string}{audio_info}")
+
+    def refresh_title(self):
+        self.title(self._base_title)
         
     def charger_image_depuis_index(self):
         path = self.liste.image_list[self.liste.current_index]

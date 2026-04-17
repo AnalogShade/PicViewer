@@ -65,6 +65,8 @@ class MusicManager:
                 self._intentional_stop = False
                 # Optionally notify UI
                 print(f"Playing music: {self.playlist[self.current_index].name}")
+                if hasattr(self, 'root') and hasattr(self.root, 'refresh_title'):
+                    self.root.refresh_title()
             except Exception as e:
                 print(f"Erreur de lecture de la piste: {e}")
                 # Skip to next if it fails?
