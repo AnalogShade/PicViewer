@@ -940,11 +940,33 @@ class EventHandler:
                 self.root.title("PicDj — fichier(s) introuvable(s)")
                 return
 
-            # Ici: on respecte EXACTEMENT l'ordre reçu (donc ton ordre de sélection)
-            self.liste.image_list = paths
-            self.liste.current_index = 0
-            self.liste.previous_index = -1
-            self.liste.path = paths[0]
+            # APPEND-ONLY : on respecte l'ordre reçu et on ajoute à la suite (sans doublons)
+            base_len = len(self.liste.image_list)
+            existing = set(self.liste.image_list)
+            to_add = [p for p in paths if p not in existing]
+
+            if to_add:
+                self.liste.image_list.extend(to_add)
+                # Si en mode sublist, ajouter aussi au backup principal pour persister
+                if getattr(self.liste, "sub_list_playback", False) and self._main_backup is not None:
+                    main_existing = set(self._main_backup)
+                    to_add_main = [p for p in to_add if p not in main_existing]
+                    if to_add_main:
+                        self._main_backup.extend(to_add_main)
+
+            # Positionnement déterminisme sur la première image de la sélection
+            try:
+                self.liste.current_index = self.liste.image_list.index(paths[0])
+            except ValueError:
+                self.liste.current_index = base_len if self.liste.image_list else -1
+
+            # Resynchronisation du système de navigation
+            if self.liste.image_list and self.liste.current_index != -1:
+                self.liste.previous_index = (self.liste.current_index - 1) % len(self.liste.image_list)
+            else:
+                self.liste.previous_index = -1
+            
+            self.liste.path = self.liste.get_current_path()
 
             # Annuler timer éventuel
             if getattr(self, "play_after_id", None) is not None:
@@ -954,7 +976,7 @@ class EventHandler:
                     pass
                 self.play_after_id = None
 
-            # Afficher immédiatement la première image de la sélection
+            # Afficher immédiatement
             try:
                 self.root.charger_image_courante()
             except Exception:
@@ -967,7 +989,7 @@ class EventHandler:
                 except Exception:
                     self.play_after_id = None
 
-            self.root.title(f"PicDj — Sélection ({len(paths)} fichiers)")
+            self.root.title(f"PicDj — Sélection ajoutée ({len(paths)} fichiers)")
             return
 
         # --- Sinon : 1 seul fichier => TON COMPORTEMENT ACTUEL INCHANGÉ ---
@@ -1018,6 +1040,12 @@ class EventHandler:
         # append-only + positionnement EXACT sur l’élément déposé
         if to_add:
             self.liste.image_list.extend(to_add)
+            # Si en mode sublist, ajouter aussi au backup principal pour persister
+            if getattr(self.liste, "sub_list_playback", False) and self._main_backup is not None:
+                main_existing = set(self._main_backup)
+                to_add_main = [p for p in to_add if p not in main_existing]
+                if to_add_main:
+                    self._main_backup.extend(to_add_main)
             try:
                 # position exacte à l'intérieur du segment nouvellement ajouté
                 offset = to_add.index(path)
