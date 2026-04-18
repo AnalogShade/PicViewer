@@ -884,7 +884,7 @@ class EventHandler:
                         img_items.append(raw)
 
         if music_paths and getattr(self, "music_manager", None):
-            self.music_manager.add_tracks(music_paths, auto_play=getattr(self.liste, "play_mode", False))
+            self.music_manager.add_tracks(music_paths, auto_play=False)
 
         if not img_items:
             if music_paths:
@@ -1354,6 +1354,8 @@ class EventHandler:
 
         # Forcer la lecture et repartir le timer proprement
         self.liste.play_mode = True
+        if getattr(self, "music_manager", None):
+            self.music_manager.unpause()
         if getattr(self, "play_after_id", None) is not None:
             try:
                 self.root.after_cancel(self.play_after_id)

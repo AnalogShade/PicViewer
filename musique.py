@@ -18,7 +18,7 @@ class MusicManager:
 
         # Set up a polling loop to cleanly move to next track when a song ends
         if self._mixer_ready:
-            self._intentional_stop = False
+            self._intentional_stop = True
             self._poll_music_events()
 
     def _poll_music_events(self):
@@ -45,6 +45,8 @@ class MusicManager:
             self.current_index = 0
             if auto_play:
                 self.play_track(self.current_index)
+            else:
+                self._intentional_stop = True
         else:
             # If auto_play is on and nothing was playing, start the newly added batch
             if auto_play and not pygame.mixer.music.get_busy() and not self.is_paused:
