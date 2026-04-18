@@ -748,6 +748,10 @@ class EventHandler:
 
     def toggle_random_play(self, event=None):
         self.liste.random_play = not self.liste.random_play
+        # Si on active le mode random, on sature le sens de lecture à "Normal" (forward)
+        if self.liste.random_play:
+            self.liste.reverse_play = False
+            
         mode = "aléatoire" if self.liste.random_play else "séquentiel"
         self.root.title(f"PicDj — Mode {mode}")
 
