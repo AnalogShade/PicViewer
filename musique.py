@@ -125,3 +125,26 @@ class MusicManager:
         self.current_index = -1
         if hasattr(self, 'root') and hasattr(self.root, 'refresh_title'):
             self.root.refresh_title()
+
+    def remove_current_track(self):
+        if not self.playlist or self.current_index == -1:
+            return
+            
+        was_busy = pygame.mixer.music.get_busy() or (not self.is_paused and not self._intentional_stop)
+        
+        self.playlist.pop(self.current_index)
+        
+        if not self.playlist:
+            self.clear_playlist()
+            return
+            
+        if self.current_index >= len(self.playlist):
+            self.current_index = 0
+            
+        pygame.mixer.music.stop()
+        
+        if was_busy:
+            self.play_track(self.current_index)
+        else:
+            if hasattr(self, 'root') and hasattr(self.root, 'refresh_title'):
+                self.root.refresh_title()

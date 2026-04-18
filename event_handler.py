@@ -69,6 +69,7 @@ class EventHandler:
         self.root.bind("<Control-x>", self.vider_musique)
         self.root.bind("<Control-X>", self.vider_musique)
         self.root.bind("<BackSpace>", self.remove_and_discard_image)
+        self.root.bind("<Control-BackSpace>", self.enlever_musique_courante)
         self.root.bind("h", self.toggle_keyboard_shortcuts)
         self.root.bind("H", self.toggle_keyboard_shortcuts)
         self.root.bind("<KeyRelease-Shift_L>", self.toggle_reverse_flag)
@@ -1058,6 +1059,10 @@ class EventHandler:
         if getattr(self, "music_manager", None):
             self.music_manager.clear_playlist()
             self.root.title("PicDj — Liste de musique vidée 🎵❌")
+
+    def enlever_musique_courante(self, event=None):
+        if getattr(self, "music_manager", None):
+            self.music_manager.remove_current_track()
 
     def vider_liste(self, event=None):
         """
