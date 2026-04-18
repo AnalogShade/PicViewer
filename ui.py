@@ -172,8 +172,15 @@ class UI:
                 "Left / Right (or Tab) : Previous / Next Image\n"
                 "Mouse wheel : Previous / Next Image\n"
                 "Enter / Double-click / Esc : Toggle Fullscreen\n"
-                "X : Clear list / Empty player\n"
+                "X : Clear image list\n"
                 "Backspace : Discard current image (move to 'rebus' folder)\n\n"
+                
+                "=== Music & Volume ===\n"
+                "Page Up / Page Down : Previous / Next Track\n"
+                "Up / Down Arrow : Increase / Decrease volume (10%)\n"
+                "M : Mute / Unmute\n"
+                "Ctrl + X : Clear music playlist\n"
+                "Ctrl + Backspace : Remove current track from playlist\n\n"
                 
                 "=== Slideshow (Auto Play) ===\n"
                 "Space : Play / Pause\n"
