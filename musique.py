@@ -16,6 +16,12 @@ class MusicManager:
             print(f"Erreur d'initialisation de Pygame Mixer: {e}")
             self._mixer_ready = False
 
+        self.current_volume = 0.5
+        self.pre_mute_volume = self.current_volume
+        self.is_muted = False
+        if self._mixer_ready:
+            pygame.mixer.music.set_volume(self.current_volume)
+
         # Set up a polling loop to cleanly move to next track when a song ends
         if self._mixer_ready:
             self._intentional_stop = True
@@ -148,3 +154,26 @@ class MusicManager:
         else:
             if hasattr(self, 'root') and hasattr(self.root, 'refresh_title'):
                 self.root.refresh_title()
+
+    def get_volume(self):
+        return self.current_volume
+
+    def set_volume(self, value):
+        if not self._mixer_ready:
+            return
+        self.current_volume = max(0.0, min(1.0, value))
+        pygame.mixer.music.set_volume(self.current_volume)
+        if self.current_volume > 0:
+            self.is_muted = False
+
+    def toggle_mute(self):
+        if not self._mixer_ready:
+            return
+        if self.is_muted:
+            self.set_volume(self.pre_mute_volume)
+            self.is_muted = False
+        else:
+            self.pre_mute_volume = self.current_volume
+            self.set_volume(0.0)
+            self.is_muted = True
+        return self.is_muted

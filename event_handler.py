@@ -46,6 +46,8 @@ class EventHandler:
         self.root.bind("<Right>", self.afficher_image_suivante)
         self.root.bind("<Tab>", self.afficher_image_suivante)
         self.root.bind("<space>", self.toggle_play_mode)
+        self.root.bind("<Up>", self.monter_volume)
+        self.root.bind("<Down>", self.baisser_volume)
         self.root.bind("<Prior>", lambda e: self.music_manager.play_previous() if getattr(self, "music_manager", None) else None)
         self.root.bind("<Next>", lambda e: self.music_manager.play_next() if getattr(self, "music_manager", None) else None)
         self.root.bind("<Key>", self.changer_vitesse_diaporama)
@@ -64,6 +66,8 @@ class EventHandler:
         self.root.bind("L", self.toggle_sublist_playback)
         self.root.bind("i", self.touche_inverser)
         self.root.bind("I", self.touche_inverser)
+        self.root.bind("m", self.toggle_mute_musique)
+        self.root.bind("M", self.toggle_mute_musique)
         self.root.bind("x", self.vider_liste)
         self.root.bind("X", self.vider_liste)
         self.root.bind("<Control-x>", self.vider_musique)
@@ -1063,6 +1067,29 @@ class EventHandler:
     def enlever_musique_courante(self, event=None):
         if getattr(self, "music_manager", None):
             self.music_manager.remove_current_track()
+
+    def monter_volume(self, event=None):
+        if getattr(self, "music_manager", None):
+            vol = self.music_manager.get_volume()
+            new_vol = min(1.0, vol + 0.1)
+            self.music_manager.set_volume(new_vol)
+            self.root.title(f"PicDj — Volume : {int(new_vol * 100)}%")
+
+    def baisser_volume(self, event=None):
+        if getattr(self, "music_manager", None):
+            vol = self.music_manager.get_volume()
+            new_vol = max(0.0, vol - 0.1)
+            self.music_manager.set_volume(new_vol)
+            self.root.title(f"PicDj — Volume : {int(new_vol * 100)}%")
+
+    def toggle_mute_musique(self, event=None):
+        if getattr(self, "music_manager", None):
+            is_muted = self.music_manager.toggle_mute()
+            if is_muted:
+                self.root.title("PicDj — Volume : MUET 🔇")
+            else:
+                vol = self.music_manager.get_volume()
+                self.root.title(f"PicDj — Volume : {int(vol * 100)}% 🔊")
 
     def vider_liste(self, event=None):
         """
