@@ -21,7 +21,7 @@ class EventHandler:
         self._main_backup = None
         self._main_backup_current = None
         self.ping_pong_active = False   # mode Ping-Pong (toggle avec KP_Divide)
-        
+        self._pre_ping_pong_reverse = None # sauvegarde du sens avant Ping-Pong
 
         # --- Boucles vidéo (pavé num) ---
         self.loop_recording = False          # armé par KP_0
@@ -148,9 +148,26 @@ class EventHandler:
         self.ui.canvas.after(50, self.ui._center_hint)
 
     def toggle_ping_pong(self, event=None):
+        if not self.ping_pong_active:
+            # On active : on sauvegarde le sens actuel
+            self._pre_ping_pong_reverse = getattr(self.liste, "reverse_play", False)
+        else:
+            # On désactive : on restaure le sens sauvegardé
+            if self._pre_ping_pong_reverse is not None:
+                self.liste.reverse_play = self._pre_ping_pong_reverse
+                self._pre_ping_pong_reverse = None
+
         self.ping_pong_active = not self.ping_pong_active
-        state = "activé 🔁" if self.ping_pong_active else "désactivé"
-        self.root.title(f"PicDj — Ping-pong {state}")
+        
+        # Titre dynamique pour refléter l'état
+        if self.ping_pong_active:
+            state_str = "activé 🔁"
+        else:
+            direction = "inversée ◀️" if getattr(self.liste, "reverse_play", False) else "normale ▶️"
+            state_str = f"désactivé (retour lecture {direction})"
+            
+        self.root.title(f"PicDj — Ping-pong {state_str}")
+        
         if getattr(self.liste, "play_mode", False):
             self._reset_play_timer()
         return "break"
