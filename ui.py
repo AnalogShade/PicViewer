@@ -202,6 +202,7 @@ class UI:
                 "    3. Navigate to the end of the sequence, \n"
                 "    4. Press Numpad 1 to 9 to save)\n"
                 "Numpad 1 to 9 : Play or navigate within a saved loop.\n"
+                "Numpad * : Toggle All Loops mode (sequential playback of loops 1-9).\n"
                 "Numpad . (or Delete) : Exit active loop and resume normal playback.\n\n"
                 
                 "=== Misc ===\n"

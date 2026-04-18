@@ -32,6 +32,7 @@ class EventHandler:
         self.active_loop_key = None          # touche active (1..9) si une boucle joue
         self._interval_backup = None         # pour restaurer la vitesse globale
         self._main_interval_ms = int(getattr(self.liste, "diaporama_intervalle", 2000) or 2000)
+        self.all_loops_active = False       # mode "Toutes les boucles" (toggle avec *)
 
 
 
@@ -127,9 +128,12 @@ class EventHandler:
             for n in names:
                 self.root.bind(n, lambda e, k=num: self._on_kp_digit(k))
 
-        # KP "." : quitter la boucle active (NumLock ON/OFF)
         for name in ("<KP_Decimal>", "<KP_Delete>"):
             self.root.bind(name, self._on_kp_decimal_exit)
+
+        # KP "*" : mode "Toutes les boucles"
+        for name in ("<KP_Multiply>", "*"):
+            self.root.bind(name, self.toggle_all_loops)
 
 
     def toggle_keyboard_shortcuts(self, event=None):
@@ -373,6 +377,10 @@ class EventHandler:
                 else:
                     return self._on_kp_digit(d, event)
 
+            # --- Multiplication (asterisque) : mode "Toutes les boucles" ---
+            if ks in ("KP_Multiply", "asterisk") or ch == "*" or kc in (106,):
+                return self.toggle_all_loops(event)
+
             # --- Fallback: si une boucle est active, '.' ou ',' quittent aussi ---
             # (utile si le driver renvoie juste '.' sans keysym KP_*)
             if self.active_loop_key is not None and ch in (".", ","):
@@ -384,6 +392,28 @@ class EventHandler:
 
 
 
+
+    def toggle_all_loops(self, event=None):
+        """Bascule le mode lecture séquentielle de toutes les boucles."""
+        if self.active_loop_key is None:
+            self.root.title("PicDj — Activez d'abord une boucle (1..9)")
+            return "break"
+
+        self.all_loops_active = not self.all_loops_active
+        state = "ACTIVÉ 🔄" if self.all_loops_active else "DÉSACTIVÉ ⏹️"
+        self.root.title(f"PicDj — Mode toutes les boucles {state}")
+        return "break"
+
+    def _get_next_loop_key(self, current_key):
+        """Trouve la prochaine boucle définie dans 1..9 (wrap)."""
+        if not self.loop_bindings:
+            return current_key
+        # On cherche de current_key+1 à 9, puis de 1 à current_key
+        for i in range(1, 10):
+            nxt = ((current_key + i - 1) % 9) + 1
+            if nxt in self.loop_bindings:
+                return nxt
+        return current_key
 
     def _focus_app(self):
         """
@@ -622,11 +652,31 @@ class EventHandler:
                 if getattr(self.liste, "reverse_play", False):
                     nxt = cur - 1
                     if nxt < start:
-                        nxt = end
+                        if self.all_loops_active:
+                            next_k = self._get_next_loop_key(self.active_loop_key)
+                            if next_k != self.active_loop_key:
+                                self._activate_loop(next_k, jump_to_start=False, auto_play=False)
+                                # Après activation, on recalcule nxt pour la nouvelle boucle
+                                data = self.loop_bindings[self.active_loop_key]
+                                nxt = int(data["end"])
+                            else:
+                                nxt = end
+                        else:
+                            nxt = end
                 else:
                     nxt = cur + 1
                     if nxt > end:
-                        nxt = start
+                        if self.all_loops_active:
+                            next_k = self._get_next_loop_key(self.active_loop_key)
+                            if next_k != self.active_loop_key:
+                                self._activate_loop(next_k, jump_to_start=True, auto_play=False)
+                                # Après activation, nxt est déjà géré par charger_image_courante dans _activate_loop
+                                # mais pour la cohérence du timer, on retourne le nouvel index
+                                nxt = self.liste.current_index
+                            else:
+                                nxt = start
+                        else:
+                            nxt = start
 
         else:
             # --- Pas de boucle 1..9 : ton comportement existant ---
@@ -1396,14 +1446,16 @@ class EventHandler:
         self.root.title("PicDj — Aucune boucle active")
         return "break"
     
-    def _activate_loop(self, key: int, jump_to_start: bool = True):
-        """Active la boucle key (1..9), applique sa vitesse dédiée et (re)lance la lecture."""
+    def _activate_loop(self, key: int, jump_to_start: bool = True, auto_play: bool = True):
+        """Active la boucle key (1..9), applique sa vitesse dédiée et lance la lecture."""
         data = self.loop_bindings.get(key)
         if not data:
             self.root.title(f"PicDj — Aucune boucle sur {key}")
             return
 
         self.active_loop_key = key
+        # Feedback visuel pour le mode All Loops
+        all_loops_suffix = " [Sequential Mode 🔄]" if self.all_loops_active else ""
 
         # Sauvegarder l'intervalle courant une seule fois pour pouvoir restaurer
         if self._interval_backup is None:
@@ -1440,22 +1492,23 @@ class EventHandler:
             except Exception:
                 pass
 
-        # Forcer la lecture et repartir le timer proprement
-        self.liste.play_mode = True
-        if getattr(self, "music_manager", None):
-            self.music_manager.unpause()
-        if getattr(self, "play_after_id", None) is not None:
+        # S'il faut (re)lancer la lecture proprement
+        if auto_play:
+            self.liste.play_mode = True
+            if getattr(self, "music_manager", None):
+                self.music_manager.unpause()
+            if getattr(self, "play_after_id", None) is not None:
+                try:
+                    self.root.after_cancel(self.play_after_id)
+                except Exception:
+                    pass
+                self.play_after_id = None
             try:
-                self.root.after_cancel(self.play_after_id)
+                self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
             except Exception:
-                pass
-            self.play_after_id = None
-        try:
-            self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
-        except Exception:
-            self.play_after_id = None
+                self.play_after_id = None
 
-        self.root.title(f"PicDj — ▶️ Boucle {key} [{start}→{end}] @ {self.liste.diaporama_intervalle} ms")
+        self.root.title(f"PicDj — ▶️ Boucle {key} [{start}→{end}] @ {self.liste.diaporama_intervalle} ms{all_loops_suffix}")
 
 
 
@@ -1463,6 +1516,7 @@ class EventHandler:
         """Stoppe la boucle active et restaure la vitesse globale si possible."""
         key = self.active_loop_key
         self.active_loop_key = None
+        self.all_loops_active = False # Désactiver systématiquement le mode All Loops
 
         restored = None
         if self._interval_backup is not None:
