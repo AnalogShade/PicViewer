@@ -66,6 +66,8 @@ class EventHandler:
         self.root.bind("I", self.touche_inverser)
         self.root.bind("x", self.vider_liste)
         self.root.bind("X", self.vider_liste)
+        self.root.bind("<Control-x>", self.vider_musique)
+        self.root.bind("<Control-X>", self.vider_musique)
         self.root.bind("<BackSpace>", self.remove_and_discard_image)
         self.root.bind("h", self.toggle_keyboard_shortcuts)
         self.root.bind("H", self.toggle_keyboard_shortcuts)
@@ -1051,6 +1053,11 @@ class EventHandler:
             self.ui._center_hint()
         if self.ih.original is not None:
             self.ui.render_fit()
+
+    def vider_musique(self, event=None):
+        if getattr(self, "music_manager", None):
+            self.music_manager.clear_playlist()
+            self.root.title("PicDj — Liste de musique vidée 🎵❌")
 
     def vider_liste(self, event=None):
         """

@@ -118,3 +118,10 @@ class MusicManager:
         self._intentional_stop = True
         pygame.mixer.music.stop()
         self.is_paused = False
+
+    def clear_playlist(self):
+        self.stop()
+        self.playlist.clear()
+        self.current_index = -1
+        if hasattr(self, 'root') and hasattr(self.root, 'refresh_title'):
+            self.root.refresh_title()
