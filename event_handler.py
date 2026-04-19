@@ -1322,6 +1322,10 @@ class EventHandler:
         Démarre la mesure quand S est enfoncée.
         Affiche en direct la durée dans le titre tant que la touche est tenue.
         """
+        # ⚠️ Ignorer si Ctrl est enfoncé (conflit avec Ctrl+S pour sauvegarder)
+        if event and (event.state & 4):
+            return
+
         try:
             import time as _t
             # ignorer auto-repeat : on ne prend que le premier press tant qu'on n'a pas vu de release
