@@ -1798,19 +1798,39 @@ class EventHandler:
     def save_session(self, event=None):
         """Sauvegarde l'état actuel de l'application dans un fichier JSON sur le Bureau."""
         try:
-            # Préparer les données
+            # --- Préparer les données d'images ---
+            # Si on est en mode sublist, la "vraie" liste principale est dans _main_backup
+            if getattr(self.liste, "sub_list_playback", False) and self._main_backup is not None:
+                full_image_list = self._main_backup
+                # Retrouver l'index dans la liste principale via le chemin courant
+                current_path = self.liste.get_current_path()
+                if current_path in full_image_list:
+                    save_current_index = full_image_list.index(current_path)
+                else:
+                    save_current_index = -1
+            else:
+                full_image_list = self.liste.image_list
+                save_current_index = self.liste.current_index
+
+            # --- Préparer l'intervalle ---
+            # Si une boucle est active, l'intervalle global est dans _interval_backup
+            if self.active_loop_key is not None and self._interval_backup is not None:
+                save_interval = self._interval_backup
+            else:
+                save_interval = self.liste.diaporama_intervalle
+
             data = {
-                "version": "1.0",
+                "version": "1.1",
                 "timestamp": datetime.now().isoformat(),
                 "images": {
-                    "image_list": [str(p) for p in self.liste.image_list],
+                    "image_list": [str(p) for p in full_image_list],
                     "sub_list": [str(p) for p in self.liste.sub_list],
-                    "current_index": self.liste.current_index,
+                    "current_index": save_current_index,
                     "sub_list_playback": self.liste.sub_list_playback,
                     "play_mode": self.liste.play_mode,
                     "random_play": self.liste.random_play,
                     "reverse_play": self.liste.reverse_play,
-                    "interval_ms": self.liste.diaporama_intervalle
+                    "interval_ms": save_interval
                 },
                 "music": {
                     "playlist": [str(p) for p in self.music_manager.playlist] if self.music_manager else [],
@@ -1865,11 +1885,28 @@ class EventHandler:
             if self.liste.current_index >= len(self.liste.image_list):
                 self.liste.current_index = 0 if self.liste.image_list else -1
             
-            self.liste.sub_list_playback = img_data.get("sub_list_playback", False)
+            is_sublist_active = img_data.get("sub_list_playback", False)
+            self.liste.sub_list_playback = is_sublist_active
             self.liste.random_play = img_data.get("random_play", False)
             self.liste.reverse_play = img_data.get("reverse_play", False)
             self.liste.diaporama_intervalle = img_data.get("interval_ms", 2000)
             self._main_interval_ms = self.liste.diaporama_intervalle # resync vitesse globale
+
+            # SI MODE SUBLIST ACTIF : on doit configurer l'EventHandler pour qu'il puisse "quitter"
+            if is_sublist_active:
+                # 1) Backup de la liste principale (telle que chargée du JSON)
+                self._main_backup = list(self.liste.image_list)
+                self._main_backup_current = self.liste.get_current_path()
+                
+                # 2) Swapper la liste active pour la sublist
+                self.liste.image_list = list(self.liste.sub_list)
+                
+                # 3) Recaler l'index sur l'image courante à l'intérieur de la sublist
+                target = self._main_backup_current
+                if target and target in self.liste.image_list:
+                    self.liste.current_index = self.liste.image_list.index(target)
+                else:
+                    self.liste.current_index = 0 if self.liste.image_list else -1
 
             # --- 2. Boucles ---
             loop_data = data.get("loops", {})
@@ -1877,6 +1914,16 @@ class EventHandler:
             # Reconvertir les clés en int
             self.loop_bindings = {int(k): v for k, v in raw_bindings.items()}
             self.active_loop_key = loop_data.get("active_loop_key")
+            
+            # SI BOUCLE ACTIVE : configurer le backup de vitesse pour pouvoir "quitter" (.)
+            if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+                # On sauvegarde la vitesse globale restaurée
+                self._interval_backup = self.liste.diaporama_intervalle
+                # On applique la vitesse spécifique de la boucle
+                loop_ms = self.loop_bindings[self.active_loop_key].get("interval_ms")
+                if loop_ms is not None:
+                    self.liste.diaporama_intervalle = int(loop_ms)
+            
             self.all_loops_active = loop_data.get("all_loops_active", False)
 
             # --- 3. UI ---
