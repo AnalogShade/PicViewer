@@ -51,6 +51,8 @@ class EventHandler:
         self.root.bind("<Down>", self.baisser_volume)
         self.root.bind("<Prior>", lambda e: self.music_manager.play_previous() if getattr(self, "music_manager", None) else None)
         self.root.bind("<Next>", lambda e: self.music_manager.play_next() if getattr(self, "music_manager", None) else None)
+        self.root.bind("<Home>", self.aller_au_debut)
+        self.root.bind("<End>", self.aller_a_la_fin)
         self.root.bind("<Key>", self.changer_vitesse_diaporama)
         
         
@@ -534,6 +536,35 @@ class EventHandler:
 
         self.root.charger_image_courante()
         self._reset_play_timer()
+
+    def aller_au_debut(self, event=None):
+        if not self.liste.image_list:
+            return
+        
+        # ✅ Si une boucle est active, aller au début de la boucle
+        if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+            self.liste.current_index = int(self.loop_bindings[self.active_loop_key]["start"])
+        # ✅ Sinon, si on est en playback sublist, aller au début de la sublist (déjà géré par image_list)
+        else:
+            self.liste.current_index = 0
+            
+        self.root.charger_image_courante()
+        self._reset_play_timer()
+        return "break"
+
+    def aller_a_la_fin(self, event=None):
+        if not self.liste.image_list:
+            return
+            
+        # ✅ Si une boucle est active, aller à la fin de la boucle
+        if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+            self.liste.current_index = int(self.loop_bindings[self.active_loop_key]["end"])
+        else:
+            self.liste.current_index = len(self.liste.image_list) - 1
+            
+        self.root.charger_image_courante()
+        self._reset_play_timer()
+        return "break"
 
     def toggle_play_mode(self, event=None):
         self.liste.play_mode = not self.liste.play_mode

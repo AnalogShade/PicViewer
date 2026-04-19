@@ -165,52 +165,7 @@ class UI:
             text_widget.pack(side="left", fill="both", expand=True)
             scrollbar.config(command=text_widget.yview)
 
-            shortcuts_text = (
-                "Keyboard Shortcuts\n\n"
-                
-                "=== Navigation & Display ===\n"
-                "Left / Right (or Tab) : Previous / Next Image\n"
-                "Mouse wheel : Previous / Next Image\n"
-                "Enter / Double-click / Esc : Toggle Fullscreen\n"
-                "X : Clear image list\n"
-                "Backspace : Discard current image (move to 'rebus' folder)\n\n"
-                
-                "=== Music & Volume ===\n"
-                "Page Up / Page Down : Previous / Next Track\n"
-                "Up / Down Arrow : Increase / Decrease volume (10%)\n"
-                "M : Mute / Unmute\n"
-                "Ctrl + X : Clear music playlist\n"
-                "Ctrl + Backspace : Remove current track from playlist\n\n"
-                
-                "=== Slideshow (Auto Play) ===\n"
-                "Space : Play / Pause\n"
-                "1 to 9 (Top Row) : Set absolute speed (1 to 9 seconds per image)\n"
-                "Numpad + / - : Accelerate / Decelerate slideshow speed\n"
-                "Shift (release) : Toggle reverse play\n"
-                "R : Toggle random play\n"
-                "/ (or Numpad Divide) : Toggle Ping-Pong loop mode\n"
-                "S (hold and release) : Tap-tempo (set speed based on hold duration)\n\n"
-                
-                "=== Sublist ===\n"
-                "A : Add/remove current image from sublist\n"
-                "L : Toggle sublist playback\n\n"
-                
-                "=== Video Loops (Numpad) ===\n"
-                "Numpad 0 (or Insert) : Arm a video loop recording.\n"
-                "   (1. Navigate to the start of the sequence, \n"
-                "    2. Press Numpad 0,\n"
-                "    3. Navigate to the end of the sequence, \n"
-                "    4. Press Numpad 1 to 9 to save)\n"
-                "Numpad 1 to 9 : Play or navigate within a saved loop.\n"
-                "Numpad * : Toggle All Loops mode (sequential playback of loops 1-9).\n"
-                "Numpad . (or Delete) : Exit active loop and resume normal playback.\n\n"
-                
-                "=== Misc ===\n"
-                "I : Invert image colors (negative)\n"
-                "H : Show / Hide this help screen\n\n"
-                
-                "Press H or Esc to close this screen."
-            )
+            shortcuts_text = self.shortcut_text()
 
             text_widget.insert("1.0", shortcuts_text)
             
@@ -259,6 +214,58 @@ class UI:
         finally:
             self.shortcuts_overlay = None
             self.shortcuts_overlay_canvas = None
+
+    def shortcut_text(self):
+        """
+        Retourne la liste des raccourcis clavier pour l'affichage et la documentation.
+        """
+        return (
+            "Keyboard Shortcuts\n\n"
+            
+            "=== Navigation & Display ===\n"
+            "Left / Right (or Tab) : Previous / Next Image\n"
+            "Home / End : First / Last Image\n"
+            "Mouse wheel : Previous / Next Image\n"
+            "Enter / Double-click / Esc : Toggle Fullscreen\n"
+            "X : Clear image list\n"
+            "Backspace : Discard current image (move to 'rebus' folder)\n\n"
+            
+            "=== Music & Volume ===\n"
+            "Page Up / Page Down : Previous / Next Track\n"
+            "Up / Down Arrow : Increase / Decrease volume (10%)\n"
+            "M : Mute / Unmute\n"
+            "Ctrl + X : Clear music playlist\n"
+            "Ctrl + Backspace : Remove current track from playlist\n\n"
+            
+            "=== Slideshow (Auto Play) ===\n"
+            "Space : Play / Pause\n"
+            "1 to 9 (Top Row) : Set absolute speed (1 to 9 seconds per image)\n"
+            "Numpad + / - : Accelerate / Decelerate slideshow speed\n"
+            "Shift (release) : Toggle reverse play\n"
+            "R : Toggle random play\n"
+            "/ (or Numpad Divide) : Toggle Ping-Pong loop mode\n"
+            "S (hold and release) : Tap-tempo (set speed based on hold duration)\n\n"
+            
+            "=== Sublist ===\n"
+            "A : Add/remove current image from sublist\n"
+            "L : Toggle sublist playback\n\n"
+            
+            "=== Video Loops (Numpad) ===\n"
+            "Numpad 0 (or Insert) : Arm a video loop recording.\n"
+            "   (1. Navigate to the start of the sequence, \n"
+            "    2. Press Numpad 0,\n"
+            "    3. Navigate to the end of the sequence, \n"
+            "    4. Press Numpad 1 to 9 to save)\n"
+            "Numpad 1 to 9 : Play or navigate within a saved loop.\n"
+            "Numpad * : Toggle All Loops mode (sequential playback of loops 1-9).\n"
+            "Numpad . (or Delete) : Exit active loop and resume normal playback.\n\n"
+            
+            "=== Misc ===\n"
+            "I : Invert image colors (negative)\n"
+            "H : Show / Hide this help screen\n\n"
+            
+            "Press H or Esc to close this screen."
+        )
 
     def toggle_fullscreen(self, event=None):
         if event and getattr(event, "keysym", None) == "Escape":
