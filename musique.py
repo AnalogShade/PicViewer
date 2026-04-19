@@ -177,3 +177,12 @@ class MusicManager:
             self.set_volume(0.0)
             self.is_muted = True
         return self.is_muted
+
+    def get_position_ms(self):
+        """Returns the current playback position in milliseconds."""
+        if not self._mixer_ready or self._intentional_stop:
+            return 0
+        try:
+            return pygame.mixer.music.get_pos()
+        except Exception:
+            return 0

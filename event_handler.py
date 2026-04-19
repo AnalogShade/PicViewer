@@ -1837,7 +1837,7 @@ class EventHandler:
                     "current_index": self.music_manager.current_index if self.music_manager else -1,
                     "volume": self.music_manager.current_volume if self.music_manager else 0.5,
                     "muted": self.music_manager.is_muted if self.music_manager else False,
-                    "position_ms": pygame.mixer.music.get_pos() if self.music_manager and not self.music_manager._intentional_stop else 0
+                    "position_ms": self.music_manager.get_position_ms() if self.music_manager else 0
                 },
                 "loops": {
                     "bindings": {str(k): v for k, v in self.loop_bindings.items()},
