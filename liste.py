@@ -49,9 +49,16 @@ class Liste:
     def get_previous_index(self):
         if not self.image_list:
             return 0
-        if self.previous_index != self.current_index:
-            result = self.previous_index
+            
+        if self.random_play:
+            # Mode aléatoire : on retourne à l'image réellement "consultée" juste avant
+            if self.previous_index != self.current_index and self.previous_index != -1:
+                result = self.previous_index
+            else:
+                result = (self.current_index - 1) % len(self.image_list)
         else:
+            # Mode séquentiel : navigation strictement linéaire (index - 1)
+            # même si l'utilisateur a sauté d'un bout à l'autre de la liste.
             result = (self.current_index - 1) % len(self.image_list)
 
         self.previous_index = result
