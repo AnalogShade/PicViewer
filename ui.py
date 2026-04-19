@@ -262,7 +262,8 @@ class UI:
             
             "=== Misc ===\n"
             "I : Invert image colors (negative)\n"
-            "H : Show / Hide this help screen\n\n"
+            "H : Show / Hide this help screen\n"
+            "Ctrl + S : Save current session to Desktop\n\n"
             
             "Press H or Esc to close this screen."
         )

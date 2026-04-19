@@ -1,6 +1,9 @@
 
 from tkinterdnd2 import DND_FILES
 import time
+import json
+import os
+from datetime import datetime
 from urllib.parse import unquote
 from pathlib import Path
 import shutil
@@ -86,6 +89,10 @@ class EventHandler:
         self.root.bind("/", self.toggle_ping_pong)            # au cas où le keypad renvoie "/"
         self.root.bind_all("<KeyPress>", self._global_key_router)  # filet de sécurité
 
+        self.root.bind("<Control-s>", self.save_session)
+        self.root.bind("<Control-S>", self.save_session)
+        self.root.bind("<Control-Shift-X>", self.vider_musique)
+        self.root.bind("<Control-Shift-x>", self.vider_musique)
         # Tap-tempo / sync sur la touche S
         self.root.bind("<KeyPress-s>", self._sync_start)
         self.root.bind("<KeyRelease-s>", self._sync_stop)
@@ -981,9 +988,16 @@ class EventHandler:
         img_items = []
         seen = set()
 
+        # --- Filtrer les types de fichiers ---
+        json_file = None
+        
         for raw in items:
             p = clean_one(raw)
             if p.exists() and p.is_file():
+                if p.suffix.lower() == ".json":
+                    json_file = p
+                    break # On ne traite qu'un seul JSON
+                
                 rp = p.resolve()
                 if rp not in seen:
                     seen.add(rp)
@@ -991,6 +1005,11 @@ class EventHandler:
                         music_paths.append(p)
                     else:
                         img_items.append(raw)
+
+        # Si un fichier JSON est détecté, on tente de charger la session
+        if json_file:
+            self.load_session(json_file)
+            return
 
         if music_paths and getattr(self, "music_manager", None):
             self.music_manager.add_tracks(music_paths, auto_play=False)
@@ -1771,5 +1790,135 @@ class EventHandler:
                 self.play_after_id = None
 
         return "break"
+
+    def save_session(self, event=None):
+        """Sauvegarde l'état actuel de l'application dans un fichier JSON sur le Bureau."""
+        try:
+            # Préparer les données
+            data = {
+                "version": "1.0",
+                "timestamp": datetime.now().isoformat(),
+                "images": {
+                    "image_list": [str(p) for p in self.liste.image_list],
+                    "sub_list": [str(p) for p in self.liste.sub_list],
+                    "current_index": self.liste.current_index,
+                    "sub_list_playback": self.liste.sub_list_playback,
+                    "play_mode": self.liste.play_mode,
+                    "random_play": self.liste.random_play,
+                    "reverse_play": self.liste.reverse_play,
+                    "interval_ms": self.liste.diaporama_intervalle
+                },
+                "music": {
+                    "playlist": [str(p) for p in self.music_manager.playlist] if self.music_manager else [],
+                    "current_index": self.music_manager.current_index if self.music_manager else -1,
+                    "volume": self.music_manager.current_volume if self.music_manager else 0.5,
+                    "muted": self.music_manager.is_muted if self.music_manager else False,
+                    "position_ms": pygame.mixer.music.get_pos() if self.music_manager and not self.music_manager._intentional_stop else 0
+                },
+                "loops": {
+                    "bindings": {str(k): v for k, v in self.loop_bindings.items()},
+                    "active_loop_key": self.active_loop_key,
+                    "all_loops_active": self.all_loops_active
+                },
+                "ui": {
+                    "ping_pong_active": self.ping_pong_active
+                }
+            }
+
+            # Déterminer le chemin du Bureau
+            desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+            filename = f"PicDj_Session_{datetime.now().strftime('%Y-%m-%d_%H-%M')}.json"
+            save_path = os.path.join(desktop, filename)
+
+            # Écrire le fichier
+            with open(save_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=4, ensure_ascii=False)
+
+            self.root.title(f"PicDj — Session sauvegardée sur le Bureau ✅")
+        except Exception as e:
+            self.root.title(f"PicDj — Erreur sauvegarde : {e}")
+            print(f"Erreur save_session: {e}")
+        return "break"
+
+    def load_session(self, file_path):
+        """Charge une session à partir d'un fichier JSON, en ignorant les fichiers manquants."""
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+
+            # --- 1. Images ---
+            img_data = data.get("images", {})
+            
+            # Filtrer les images existantes
+            raw_list = img_data.get("image_list", [])
+            self.liste.image_list = [Path(p) for p in raw_list if Path(p).exists()]
+            
+            raw_sub = img_data.get("sub_list", [])
+            self.liste.sub_list = [Path(p) for p in raw_sub if Path(p).exists()]
+            
+            self.liste.current_index = img_data.get("current_index", -1)
+            # Ajuster l'index si la liste a rétréci
+            if self.liste.current_index >= len(self.liste.image_list):
+                self.liste.current_index = 0 if self.liste.image_list else -1
+            
+            self.liste.sub_list_playback = img_data.get("sub_list_playback", False)
+            self.liste.random_play = img_data.get("random_play", False)
+            self.liste.reverse_play = img_data.get("reverse_play", False)
+            self.liste.diaporama_intervalle = img_data.get("interval_ms", 2000)
+            self._main_interval_ms = self.liste.diaporama_intervalle # resync vitesse globale
+
+            # --- 2. Boucles ---
+            loop_data = data.get("loops", {})
+            raw_bindings = loop_data.get("bindings", {})
+            # Reconvertir les clés en int
+            self.loop_bindings = {int(k): v for k, v in raw_bindings.items()}
+            self.active_loop_key = loop_data.get("active_loop_key")
+            self.all_loops_active = loop_data.get("all_loops_active", False)
+
+            # --- 3. UI ---
+            ui_data = data.get("ui", {})
+            self.ping_pong_active = ui_data.get("ping_pong_active", False)
+
+            # --- 4. Musique ---
+            m_data = data.get("music", {})
+            if self.music_manager:
+                self.music_manager.clear_playlist()
+                raw_music = m_data.get("playlist", [])
+                valid_music = [Path(p) for p in raw_music if Path(p).exists()]
+                self.music_manager.add_tracks(valid_music)
+                
+                m_idx = m_data.get("current_index", -1)
+                m_vol = m_data.get("volume", 0.5)
+                m_pos_ms = m_data.get("position_ms", 0)
+                
+                self.music_manager.set_volume(m_vol)
+                if m_data.get("muted", False):
+                    self.music_manager.toggle_mute()
+                
+                if 0 <= m_idx < len(self.music_manager.playlist):
+                    # Reprendre à la position (converti en secondes pour play())
+                    self.music_manager.play_track(m_idx, start_time=m_pos_ms / 1000.0)
+                
+            # --- 5. Finalisation ---
+            # Charger l'image
+            if self.liste.image_list and self.liste.current_index != -1:
+                self.root.charger_image_courante()
+            else:
+                self.ui.render_fit()
+
+            # Mode lecture ?
+            should_play = img_data.get("play_mode", False)
+            self.liste.play_mode = should_play
+            if should_play:
+                self._reset_play_timer()
+            else:
+                if self.music_manager:
+                    self.music_manager.pause()
+
+            self.root.title(f"PicDj — Session chargée ({os.path.basename(file_path)}) ✅")
+
+        except Exception as e:
+            self.root.title(f"PicDj — Erreur chargement : {e}")
+            print(f"Erreur load_session: {e}")
 
     

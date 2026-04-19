@@ -59,7 +59,7 @@ class MusicManager:
                 self.current_index = len(self.playlist) - len(tracks)
                 self.play_track(self.current_index)
 
-    def play_track(self, index: int):
+    def play_track(self, index: int, start_time: float = 0.0):
         if not self._mixer_ready or not self.playlist:
             return
             
@@ -68,7 +68,7 @@ class MusicManager:
             try:
                 # Load and play
                 pygame.mixer.music.load(str(self.playlist[self.current_index]))
-                pygame.mixer.music.play()
+                pygame.mixer.music.play(start=start_time)
                 self.is_paused = False
                 self._intentional_stop = False
                 # Optionally notify UI
