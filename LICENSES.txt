@@ -1,0 +1,22 @@
+This software uses third-party libraries:
+
+- Pillow
+  License: HPND
+  Source: https://github.com/python-pillow/Pillow
+
+- pygame
+  License: LGPL
+  Source: https://www.pygame.org/
+  License details: https://www.gnu.org/licenses/lgpl-3.0.html
+
+- TkinterDnD2
+  License: MIT
+  Source: https://github.com/pmgagne/tkinterdnd2
+
+- Python
+  License: PSF
+  Source: https://www.python.org/
+
+- PyInstaller (Build Tool)
+  License: GPL with Bootloader Exception
+  Source: https://pyinstaller.org/
