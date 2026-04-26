@@ -7,6 +7,7 @@ from datetime import datetime
 from urllib.parse import unquote
 from pathlib import Path
 import shutil
+from video_extractor import VideoExtractor
 
 class EventHandler:
     def __init__(self, root, ui, image_handler, liste, music_manager=None):
@@ -37,6 +38,10 @@ class EventHandler:
         self._main_interval_ms = int(getattr(self.liste, "diaporama_intervalle", 2000) or 2000)
         self.all_loops_active = False       # mode "Toutes les boucles" (toggle avec *)
 
+        self.all_loops_active = False       # mode "Toutes les boucles" (toggle avec *)
+
+        # --- Extraction vidéo ---
+        self.video_extractor = VideoExtractor(self.root, self.ui, self.liste)
 
 
         self._configurer_drag_and_drop()
@@ -98,6 +103,10 @@ class EventHandler:
         self.root.bind("<KeyRelease-s>", self._sync_stop)
         self.root.bind("<KeyPress-S>", self._sync_start)
         self.root.bind("<KeyRelease-S>", self._sync_stop)
+
+        # Arrêt de l'extraction vidéo
+        self.root.bind("<Control-q>", self.video_extractor.stop_extraction)
+        self.root.bind("<Control-Q>", self.video_extractor.stop_extraction)
 
         # --- Boucles vidéo (KP_0, KP_1..9, KP_Decimal) ---
         self._bind_keypad_video_loops()
@@ -985,6 +994,7 @@ class EventHandler:
 
         music_exts = {".mp3", ".wav", ".ogg", ".flac"}
         music_paths = []
+        video_paths = []
         img_items = []
         seen = set()
 
@@ -1003,12 +1013,19 @@ class EventHandler:
                     seen.add(rp)
                     if p.suffix.lower() in music_exts:
                         music_paths.append(p)
+                    elif p.suffix.lower() in self.video_extractor.video_exts:
+                        video_paths.append(p)
                     else:
                         img_items.append(raw)
 
         # Si un fichier JSON est détecté, on tente de charger la session
         if json_file:
             self.load_session(json_file)
+            return
+
+        # Si une vidéo est détectée, on lance l'extraction
+        if video_paths:
+            self.video_extractor.handle_drop(video_paths[0])
             return
 
         if music_paths and getattr(self, "music_manager", None):
@@ -1971,5 +1988,46 @@ class EventHandler:
         except Exception as e:
             self.root.title(f"PicDj — Erreur chargement : {e}")
             print(f"Erreur load_session: {e}")
+
+    # --- Vidéo vers Images ---
+
+    def finaliser_extraction_video(self, folder_path: Path):
+        """
+        Appelée quand VideoExtractor a terminé.
+        Simule un 'drop' de dossier complet pour s'assurer que PicDj voit tout.
+        """
+        if not folder_path.exists():
+            return
+
+        extensions = [".jpg", ".jpeg", ".png"]
+        # Lister TOUTES les images finales
+        all_frames = sorted(
+            [p for p in folder_path.iterdir() if p.suffix.lower() in extensions],
+            key=lambda x: x.name.lower()
+        )
+
+        if not all_frames:
+            return
+
+        # S'assurer que ces images sont bien dans la liste globale (sans doublons)
+        existing = set(self.liste.image_list)
+        to_add = [p for p in all_frames if p not in existing]
+        
+        if to_add:
+            self.liste.image_list.extend(to_add)
+
+        # Si l'utilisateur est au début (ou n'a pas bougé), on se place sur la 1ère frame
+        # pour être sûr que le diaporama commence bien au début de la vidéo.
+        if self.liste.current_index == -1 or (self.liste.current_index == 0 and len(self.liste.image_list) == len(all_frames)):
+            self.liste.current_index = 0
+            self.root.charger_image_courante()
+
+        # Resynchronisation forcée du système de navigation pour le diaporama
+        if self.liste.image_list:
+            n = len(self.liste.image_list)
+            self.liste.previous_index = (self.liste.current_index - 1) % n
+            
+        print(f"Finalisation terminée : {len(all_frames)} images synchronisées.")
+
 
     
