@@ -244,7 +244,8 @@ class UI:
             "Shift (release) : Toggle reverse play\n"
             "R : Toggle random play\n"
             "/ (or Numpad Divide) : Toggle Ping-Pong loop mode\n"
-            "S (hold and release) : Tap-tempo (set speed based on hold duration)\n\n"
+            "S (hold and release) : Tap-tempo (set speed based on hold duration)\n"
+            "T : Toggle Real-Time Audio Tempo Sync (Auto BPM from system audio)\n\n"
             
             "=== Sublist ===\n"
             "A : Add/remove current image from sublist\n"

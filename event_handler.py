@@ -8,6 +8,11 @@ from urllib.parse import unquote
 from pathlib import Path
 import shutil
 from video_extractor import VideoExtractor
+try:
+    from audio_bpm_listener import AudioBpmListener
+    HAS_AUDIO_BPM = True
+except ImportError:
+    HAS_AUDIO_BPM = False
 
 class EventHandler:
     def __init__(self, root, ui, image_handler, liste, music_manager=None):
@@ -27,6 +32,18 @@ class EventHandler:
         self.ping_pong_active = False   # mode Ping-Pong (toggle avec KP_Divide)
         self._pre_ping_pong_reverse = None # sauvegarde du sens avant Ping-Pong
 
+        # --- Sync Audio Tempo ---
+        self.audio_sync_active = False
+        self.audio_sync_multiplier = 1.0
+        self.last_audio_bpm = 0.0
+        self.last_audio_base_interval = 0
+        self.audio_bpm_listener = None
+        if HAS_AUDIO_BPM:
+            try:
+                self.audio_bpm_listener = AudioBpmListener(callback_on_bpm_update=self._on_audio_bpm_update)
+            except Exception as e:
+                print(f"[EventHandler] Erreur lors de l'initialisation d'AudioBpmListener: {e}")
+
         # --- Boucles vidéo (pavé num) ---
         self.loop_recording = False          # armé par KP_0
         self.loop_record_key = None          # touche 1..9 en cours d’enreg
@@ -36,8 +53,6 @@ class EventHandler:
         self.active_loop_key = None          # touche active (1..9) si une boucle joue
         self._interval_backup = None         # pour restaurer la vitesse globale
         self._main_interval_ms = int(getattr(self.liste, "diaporama_intervalle", 2000) or 2000)
-        self.all_loops_active = False       # mode "Toutes les boucles" (toggle avec *)
-
         self.all_loops_active = False       # mode "Toutes les boucles" (toggle avec *)
 
         # --- Extraction vidéo ---
@@ -103,6 +118,10 @@ class EventHandler:
         self.root.bind("<KeyRelease-s>", self._sync_stop)
         self.root.bind("<KeyPress-S>", self._sync_start)
         self.root.bind("<KeyRelease-S>", self._sync_stop)
+
+        # Sync Audio Tempo (détection automatique du tempo via touche T)
+        self.root.bind("t", self.toggle_audio_sync)
+        self.root.bind("T", self.toggle_audio_sync)
 
         # Arrêt de l'extraction vidéo
         self.root.bind("<Control-q>", self.video_extractor.stop_extraction)
@@ -763,6 +782,15 @@ class EventHandler:
 
 
     def accelerer(self, event=None):
+        if getattr(self, "audio_sync_active", False):
+            ratios = [0.25, 0.5, 1.0, 2.0, 4.0]
+            cur_r = getattr(self, "audio_sync_multiplier", 1.0)
+            idx = min(len(ratios) - 1, (ratios.index(cur_r) if cur_r in ratios else 2) + 1)
+            self.audio_sync_multiplier = ratios[idx]
+            if getattr(self, "last_audio_bpm", 0) > 0:
+                self._on_audio_bpm_update(self.last_audio_bpm, self.last_audio_base_interval)
+            return
+
         cur = int(self.liste.diaporama_intervalle or 0)
         if cur <= 0:
             cur = 1
@@ -788,9 +816,16 @@ class EventHandler:
             print(f"Vitesse augmentée. Nouveau délai : {self.liste.diaporama_intervalle} ms")
 
 
-
-
     def ralentir(self, event=None):
+        if getattr(self, "audio_sync_active", False):
+            ratios = [0.25, 0.5, 1.0, 2.0, 4.0]
+            cur_r = getattr(self, "audio_sync_multiplier", 1.0)
+            idx = max(0, (ratios.index(cur_r) if cur_r in ratios else 2) - 1)
+            self.audio_sync_multiplier = ratios[idx]
+            if getattr(self, "last_audio_bpm", 0) > 0:
+                self._on_audio_bpm_update(self.last_audio_bpm, self.last_audio_base_interval)
+            return
+
         cur = int(self.liste.diaporama_intervalle or 0)
         new_val = max(1, cur + 100)
         self.liste.diaporama_intervalle = new_val
@@ -1425,6 +1460,65 @@ class EventHandler:
             self.root.title(f"PicDj — Vitesse : {dur_ms} ms par image")
             # si la lecture est active, repartir le timer à zéro proprement
             self._reset_play_timer()
+        except Exception:
+            pass
+
+    def toggle_audio_sync(self, event=None):
+        """
+        Bascule l'activation de la synchronisation automatique du tempo audio (touche T).
+        """
+        if not self.audio_bpm_listener:
+            self.root.title("PicDj — Erreur : Module Audio BPM non disponible")
+            return
+
+        self.audio_sync_active = not self.audio_sync_active
+
+        if self.audio_sync_active:
+            started = self.audio_bpm_listener.start()
+            if started:
+                self.root.title("PicDj — 🎵 Sync Audio Active (Écoute du son système...)")
+            else:
+                self.audio_sync_active = False
+                self.root.title("PicDj — Erreur lors du démarrage de la capture WASAPI")
+        else:
+            self.audio_bpm_listener.stop()
+            self.root.title("PicDj — ⏹️ Sync Audio Désactivée")
+
+    def _on_audio_bpm_update(self, bpm, interval_ms):
+        """
+        Callback appelé par le thread AudioBpmListener lors d'une nouvelle mesure de BPM.
+        """
+        if not self.audio_sync_active:
+            return
+
+        self.last_audio_bpm = bpm
+        self.last_audio_base_interval = interval_ms
+
+        ratio = getattr(self, "audio_sync_multiplier", 1.0)
+        effective_interval_ms = max(10, int(interval_ms / ratio))
+
+        def _update_ui():
+            if not self.audio_sync_active:
+                return
+            try:
+                self.liste.diaporama_intervalle = effective_interval_ms
+                self._main_interval_ms = effective_interval_ms
+                
+                # Si une boucle est active, persister dans sa config
+                if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+                    self.loop_bindings[self.active_loop_key]["interval_ms"] = int(effective_interval_ms)
+
+                r_str = f" [Ratio x{ratio:g}]" if ratio != 1.0 else ""
+                self.root.title(f"PicDj — 🎵 Sync Audio : {bpm:.1f} BPM{r_str} ({effective_interval_ms} ms/img)")
+                
+                # Réinitialiser le timer si le diaporama tourne
+                if getattr(self.liste, "play_mode", False):
+                    self._reset_play_timer()
+            except Exception as e:
+                print(f"[EventHandler] Erreur mise à jour BPM UI: {e}")
+
+        try:
+            self.root.after(0, _update_ui)
         except Exception:
             pass
 
