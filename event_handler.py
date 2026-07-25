@@ -1144,10 +1144,17 @@ class EventHandler:
         # longueur avant ajout
         base_len = len(self.liste.image_list)
 
-        # images triées du dossier déposé
+        def _get_sort_key(p: Path):
+            try:
+                st = p.stat()
+                return (st.st_mtime, st.st_ctime, p.name.lower())
+            except Exception:
+                return (0, 0, p.name.lower())
+
+        # images triées du dossier déposé (par date du fichier)
         new_images = sorted(
             [p for p in folder.iterdir() if p.suffix.lower() in extensions],
-            key=lambda x: x.name.lower()
+            key=_get_sort_key
         )
 
         # éviter les doublons (Path est hashable)
