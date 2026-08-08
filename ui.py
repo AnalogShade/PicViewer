@@ -223,23 +223,27 @@ class UI:
             "Keyboard Shortcuts\n\n"
             
             "=== Navigation & Display ===\n"
-            "Left / Right (or Tab) : Previous / Next Image\n"
-            "Home / End : First / Last Image\n"
-            "Mouse wheel : Previous / Next Image\n"
+            "Left / Right (or Tab) : Previous / Next Media (Image / Video)\n"
+            "Home / End : First / Last Media\n"
+            "Mouse wheel : Previous / Next Media\n"
             "Enter / Double-click / Esc : Toggle Fullscreen\n"
-            "X : Clear image list\n"
-            "Backspace : Discard current image (move to 'rebus' folder)\n\n"
+            "X : Clear media list\n"
+            "Backspace : Discard current media (move to 'rebus' folder)\n"
+            "Drag & Drop : Add media (Images / Videos) to playlist\n"
+            "Ctrl + Drag & Drop : Extract video frames into image folder (_image_strip)\n\n"
             
-            "=== Music & Volume ===\n"
-            "Page Up / Page Down : Previous / Next Track\n"
-            "Up / Down Arrow : Increase / Decrease volume (10%)\n"
-            "M : Mute / Unmute\n"
+            "=== Audio (Background Music & Video Sound) ===\n"
+            "M : Mute / Unmute Background Music\n"
+            "Up / Down Arrow : Increase / Decrease Background Music volume (10%)\n"
+            "Ctrl + M : Mute / Unmute Video Audio\n"
+            "Ctrl + Up / Down Arrow : Increase / Decrease Video Audio volume (10%)\n"
+            "Page Up / Page Down : Previous / Next Background Music Track\n"
             "Ctrl + X : Clear music playlist\n"
             "Ctrl + Backspace : Remove current track from playlist\n\n"
             
             "=== Slideshow (Auto Play) ===\n"
             "Space : Play / Pause\n"
-            "1 to 9 (Top Row) : Set absolute speed (1 to 9 seconds per image)\n"
+            "1 to 9 (Top Row) : Set duration per media (1 to 9 seconds)\n"
             "Numpad + / - : Accelerate / Decelerate slideshow speed\n"
             "Shift (release) : Toggle reverse play\n"
             "R : Toggle random play\n"
@@ -248,15 +252,13 @@ class UI:
             "T : Toggle Real-Time Audio Tempo Sync (Auto BPM from system audio)\n\n"
             
             "=== Sublist ===\n"
-            "A : Add/remove current image from sublist\n"
+            "A : Add/remove current media from sublist\n"
             "L : Toggle sublist playback\n\n"
             
-            "=== Video Loops (Numpad) ===\n"
-            "Numpad 0 (or Insert) : Arm a video loop recording.\n"
-            "   (1. Navigate to the start of the sequence, \n"
-            "    2. Press Numpad 0,\n"
-            "    3. Navigate to the end of the sequence, \n"
-            "    4. Press Numpad 1 to 9 to save)\n"
+            "=== Media Loops (Numpad) ===\n"
+            "Numpad 0 (or Insert) : Arm a loop recording (Image Range or Video Sub-segment).\n"
+            "   (1. For Video: Go to start position, press Numpad 0,\n"
+            "    2. Go to end position, press Numpad 1 to 9 to save in-point & out-point)\n"
             "Numpad 1 to 9 : Play or navigate within a saved loop.\n"
             "Numpad * : Toggle All Loops mode (sequential playback of loops 1-9).\n"
             "Numpad . (or Delete) : Exit active loop and resume normal playback.\n\n"
@@ -268,6 +270,7 @@ class UI:
             
             "Press H or Esc to close this screen."
         )
+
 
     def toggle_fullscreen(self, event=None):
         if event and getattr(event, "keysym", None) == "Escape":

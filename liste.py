@@ -69,13 +69,15 @@ class Liste:
             return self.image_list[self.current_index]
         return None
     
-    def isEmpty(self) -> bool:
-        """
-        Retourne True si la liste d'images est vide ou inexistante.
-        Méthode utilitaire simple pour centraliser ce test.
-        """
-        imgs = getattr(self, "image_list", None)
-        return not imgs or len(imgs) == 0
+    def is_video_path(self, path: Path) -> bool:
+        if not path:
+            return False
+        video_exts = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".ogv"}
+        return path.suffix.lower() in video_exts
+
+    def is_current_video(self) -> bool:
+        p = self.get_current_path()
+        return self.is_video_path(p) if p else False
 
     
         

@@ -15,12 +15,13 @@ except ImportError:
     HAS_AUDIO_BPM = False
 
 class EventHandler:
-    def __init__(self, root, ui, image_handler, liste, music_manager=None):
+    def __init__(self, root, ui, image_handler, liste, music_manager=None, vh=None):
         self.root = root
         self.ui = ui
         self.ih = image_handler
         self.liste = liste
         self.music_manager = music_manager
+        self.vh = vh
         self.play_after_id = None
         self.play_elapsed = 0        # temps écoulé (ms) depuis le début du compteur
         self.play_start_time = None  # timestamp du début du cycle courant
@@ -47,8 +48,9 @@ class EventHandler:
         # --- Boucles vidéo (pavé num) ---
         self.loop_recording = False          # armé par KP_0
         self.loop_record_key = None          # touche 1..9 en cours d’enreg
-        self.loop_start_index = None         # index début
-        # 1..9 -> dict(start:int, end:int, interval_ms:int)
+        self.loop_start_index = None         # index début (images)
+        self.video_loop_start_time = None    # timestamp début (vidéos)
+        # 1..9 -> dict(...)
         self.loop_bindings = {}
         self.active_loop_key = None          # touche active (1..9) si une boucle joue
         self._interval_backup = None         # pour restaurer la vitesse globale
@@ -72,6 +74,8 @@ class EventHandler:
         self.root.bind("<space>", self.toggle_play_mode)
         self.root.bind("<Up>", self.monter_volume)
         self.root.bind("<Down>", self.baisser_volume)
+        self.root.bind("<Control-Up>", self.monter_volume_video)
+        self.root.bind("<Control-Down>", self.baisser_volume_video)
         self.root.bind("<Prior>", lambda e: self.music_manager.play_previous() if getattr(self, "music_manager", None) else None)
         self.root.bind("<Next>", lambda e: self.music_manager.play_next() if getattr(self, "music_manager", None) else None)
         self.root.bind("<Home>", self.aller_au_debut)
@@ -94,16 +98,21 @@ class EventHandler:
         self.root.bind("I", self.touche_inverser)
         self.root.bind("m", self.toggle_mute_musique)
         self.root.bind("M", self.toggle_mute_musique)
+        self.root.bind("<Control-m>", self.toggle_mute_video)
+        self.root.bind("<Control-M>", self.toggle_mute_video)
         self.root.bind("x", self.vider_liste)
         self.root.bind("X", self.vider_liste)
         self.root.bind("<Control-x>", self.vider_musique)
         self.root.bind("<Control-X>", self.vider_musique)
+        self.root.bind("<Control-e>", self.extraire_frames_video_courante)
+        self.root.bind("<Control-E>", self.extraire_frames_video_courante)
         self.root.bind("<BackSpace>", self.remove_and_discard_image)
         self.root.bind("<Control-BackSpace>", self.enlever_musique_courante)
         self.root.bind("h", self.toggle_keyboard_shortcuts)
         self.root.bind("H", self.toggle_keyboard_shortcuts)
         self.root.bind("<KeyRelease-Shift_L>", self.toggle_reverse_flag)
         self.root.bind("<KeyRelease-Shift_R>", self.toggle_reverse_flag)
+
         # --- Ping-Pong (touche Slash du pavé numérique + fallback) ---
         self.root.bind("<KP_Divide>", self.toggle_ping_pong)  # cas standard
         self.root.bind("/", self.toggle_ping_pong)            # au cas où le keypad renvoie "/"
@@ -542,21 +551,66 @@ class EventHandler:
             pass
 
 
+    def obtenir_chemins_fenetre_active(self):
+        """
+        Calcule les chemins du média précédent et du média suivant pour le MediaCacheManager.
+        Prend en compte la lecture séquentielle et la lecture aléatoire (R).
+        """
+        if not self.liste.image_list or self.liste.current_index < 0:
+            return None, None
+
+        total = len(self.liste.image_list)
+        cur_idx = self.liste.current_index
+
+        prev_idx = getattr(self.liste, "previous_index", -1)
+        if prev_idx < 0 or prev_idx >= total:
+            prev_idx = (cur_idx - 1) % total
+
+        prev_path = self.liste.image_list[prev_idx] if 0 <= prev_idx < total else None
+
+        if getattr(self.liste, "random_play", False):
+            if not hasattr(self, "_next_random_index") or self._next_random_index == cur_idx:
+                import random
+                if total > 1:
+                    candidates = [i for i in range(total) if i != cur_idx]
+                    self._next_random_index = random.choice(candidates)
+                else:
+                    self._next_random_index = 0
+            next_idx = self._next_random_index
+        else:
+            next_idx = (cur_idx + 1) % total
+
+        next_path = self.liste.image_list[next_idx] if 0 <= next_idx < total else None
+        return prev_path, next_path
+
+    def on_video_ended(self):
+        """Appelée automatiquement par VideoHandler lorsqu'une vidéo arrive à sa fin."""
+        if not self.liste.image_list:
+            return
+        if self.active_loop_key is not None:
+            return
+        # Passer au média suivant (séquentiel ou aléatoire selon random_play)
+        self.afficher_image_suivante()
+
     def afficher_image_suivante(self, event=None):
         if not self.liste.image_list:
             return
         self.liste.previous_index = self.liste.current_index
 
-        # ✅ Si une boucle est active, navigation manuelle reste dans la boucle
+        # Si une boucle est active, navigation manuelle reste dans la boucle
         if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
             cur = int(self.liste.current_index)
             self.liste.current_index = self._loop_manual_next_prev(cur, +1)
+        elif getattr(self.liste, "random_play", False) and hasattr(self, "_next_random_index") and self._next_random_index is not None:
+            self.liste.current_index = self._next_random_index
+            self._next_random_index = None
         else:
             self.liste.current_index = self.liste.get_next_index()
 
         self.root.charger_image_courante()
         self._reset_play_timer()
         return "break"
+
 
     def afficher_image_précédente(self, event=None):
         if not self.liste.image_list:
@@ -607,6 +661,9 @@ class EventHandler:
             self.root.title("PicDj — Lecture en cours ▶️")
             if getattr(self, "music_manager", None):
                 self.music_manager.unpause()
+            if getattr(self, "vh", None) and self.liste.is_current_video():
+                self.vh.start_playback()
+
             # remettre le compteur à zéro et mémoriser le timestamp de départ
             self.play_elapsed = 0
             self.play_start_time = time.time()
@@ -628,12 +685,15 @@ class EventHandler:
             self.root.title("PicDj — Lecture arrêtée ⏹️")
             if getattr(self, "music_manager", None):
                 self.music_manager.pause()
+            if getattr(self, "vh", None):
+                self.vh.pause_playback()
             if self.play_after_id is not None:
                 try:
                     self.root.after_cancel(self.play_after_id)
                 except Exception:
                     pass
                 self.play_after_id = None
+
 
     def toggle_reverse_flag(self, event=None):
         """
@@ -1014,6 +1074,78 @@ class EventHandler:
 
 
 
+    def toggle_mute_video(self, event=None):
+        if getattr(self, "vh", None):
+            self.vh.toggle_mute()
+        return "break"
+
+    def monter_volume_video(self, event=None):
+        if getattr(self, "vh", None):
+            self.vh.monter_volume()
+        return "break"
+
+    def baisser_volume_video(self, event=None):
+        if getattr(self, "vh", None):
+            self.vh.baisser_volume()
+        return "break"
+
+    def extraire_frames_video_courante(self, event=None):
+        cur_path = self.liste.get_current_path()
+        if cur_path and self.liste.is_video_path(cur_path):
+            self.video_extractor.handle_drop(cur_path)
+            self.root.title(f"PicDj — Extraction démarrée : {cur_path.name}")
+        else:
+            self.root.title("PicDj — L'élément courant n'est pas une vidéo")
+        return "break"
+
+    def _scan_folders_async(self, folders, media_exts):
+        """Scanne les dossiers en arrière-plan et injecte par paquets sans bloquer le UI."""
+        def _get_sort_key(p: Path):
+            try:
+                st = p.stat()
+                return (st.st_mtime, st.st_ctime, p.name.lower())
+            except Exception:
+                return (0, 0, p.name.lower())
+
+        for folder in folders:
+            try:
+                files = sorted(
+                    [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in media_exts],
+                    key=_get_sort_key
+                )
+                batch_size = 100
+                for i in range(0, len(files), batch_size):
+                    chunk = files[i:i + batch_size]
+                    self.root.after(0, lambda c=chunk: self._add_media_batch(c))
+            except Exception as e:
+                print(f"[EventHandler] Erreur scan dossier async: {e}")
+
+    def _add_media_batch(self, paths):
+        """Ajoute un lot de médias à la liste principale sur le thread UI."""
+        if not paths:
+            return
+            
+        base_len = len(self.liste.image_list)
+        existing = set(self.liste.image_list)
+        to_add = [p for p in paths if p not in existing]
+
+        if to_add:
+            is_first_batch = (base_len == 0)
+            self.liste.image_list.extend(to_add)
+
+            if getattr(self.liste, "sub_list_playback", False) and self._main_backup is not None:
+                main_existing = set(self._main_backup)
+                to_add_main = [p for p in to_add if p not in main_existing]
+                if to_add_main:
+                    self._main_backup.extend(to_add_main)
+
+            if is_first_batch:
+                self.liste.current_index = 0
+                self.liste.previous_index = -1
+                self.root.charger_image_courante()
+
+            self.root.title(f"PicDj — {len(self.liste.image_list)} média(s) au total")
+
     def on_drop(self, event):
         self._focus_app()
 
@@ -1028,235 +1160,72 @@ class EventHandler:
             return Path(unquote(s))
 
         music_exts = {".mp3", ".wav", ".ogg", ".flac"}
+        media_exts = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".ogv"}
         music_paths = []
         video_paths = []
-        img_items = []
+        folder_paths = []
+        file_paths = []
         seen = set()
 
-        # --- Filtrer les types de fichiers ---
+        is_ctrl_held = False
+        try:
+            state = getattr(event, "state", 0)
+            if isinstance(state, int):
+                is_ctrl_held = bool(state & 4)
+        except Exception:
+            pass
+
+        # --- Filtrer les types de fichiers et dossiers ---
         json_file = None
         
         for raw in items:
             p = clean_one(raw)
-            if p.exists() and p.is_file():
-                if p.suffix.lower() == ".json":
+            if p.exists():
+                if p.is_file() and p.suffix.lower() == ".json":
                     json_file = p
-                    break # On ne traite qu'un seul JSON
+                    break
                 
                 rp = p.resolve()
                 if rp not in seen:
                     seen.add(rp)
-                    if p.suffix.lower() in music_exts:
-                        music_paths.append(p)
-                    elif p.suffix.lower() in self.video_extractor.video_exts:
-                        video_paths.append(p)
-                    else:
-                        img_items.append(raw)
+                    if p.is_dir():
+                        folder_paths.append(p)
+                    elif p.is_file():
+                        if p.suffix.lower() in music_exts:
+                            music_paths.append(p)
+                        elif p.suffix.lower() in media_exts:
+                            if p.suffix.lower() in self.video_extractor.video_exts:
+                                video_paths.append(p)
+                            file_paths.append(p)
 
-        # Si un fichier JSON est détecté, on tente de charger la session
+        # Si un fichier JSON est détecté -> charger session
         if json_file:
             self.load_session(json_file)
             return
 
-        # Si une vidéo est détectée, on lance l'extraction
-        if video_paths:
+        # Si Ctrl est enfoncé ET qu'une vidéo est déposée -> Extraction d'images
+        if video_paths and is_ctrl_held:
             self.video_extractor.handle_drop(video_paths[0])
             return
 
         if music_paths and getattr(self, "music_manager", None):
             self.music_manager.add_tracks(music_paths, auto_play=False)
 
-        if not img_items:
-            if music_paths:
-                self.root.title(f"PicDj — {len(music_paths)} audio ajouté(s)")
-            else:
-                self.root.title("PicDj — fichier(s) introuvable(s)")
-            return
+        # Si des fichiers isolés ont été déposés -> ajouter directement
+        if file_paths:
+            self._add_media_batch(file_paths)
 
-        items = img_items
-
-        # Si plusieurs fichiers images ont été droppés, on gère ici et on sort
-        if len(items) > 1:
-
-            paths = []
-            seen = set()
-            for raw in items:
-                p = clean_one(raw)
-                if p.exists() and p.is_file():
-                    rp = p.resolve()
-                    if rp not in seen:
-                        seen.add(rp)
-                        paths.append(p)
-
-            if not paths:
-                self.root.title("PicDj — fichier(s) introuvable(s)")
-                return
-
-            # APPEND-ONLY : on respecte l'ordre reçu et on ajoute à la suite (sans doublons)
-            base_len = len(self.liste.image_list)
-            existing = set(self.liste.image_list)
-            to_add = [p for p in paths if p not in existing]
-
-            if to_add:
-                self.liste.image_list.extend(to_add)
-                # Si en mode sublist, ajouter aussi au backup principal pour persister
-                if getattr(self.liste, "sub_list_playback", False) and self._main_backup is not None:
-                    main_existing = set(self._main_backup)
-                    to_add_main = [p for p in to_add if p not in main_existing]
-                    if to_add_main:
-                        self._main_backup.extend(to_add_main)
-
-            # Positionnement déterminisme sur la première image de la sélection
-            try:
-                self.liste.current_index = self.liste.image_list.index(paths[0])
-            except ValueError:
-                self.liste.current_index = base_len if self.liste.image_list else -1
-
-            # Resynchronisation du système de navigation
-            if self.liste.image_list and self.liste.current_index != -1:
-                self.liste.previous_index = (self.liste.current_index - 1) % len(self.liste.image_list)
-            else:
-                self.liste.previous_index = -1
-            
-            self.liste.path = self.liste.get_current_path()
-
-            # Annuler timer éventuel
-            if getattr(self, "play_after_id", None) is not None:
-                try:
-                    self.root.after_cancel(self.play_after_id)
-                except Exception:
-                    pass
-                self.play_after_id = None
-
-            # Afficher immédiatement
-            try:
-                self.root.charger_image_courante()
-            except Exception:
-                pass
-
-            # Si on est en mode lecture, repartir sur cette sélection
-            if getattr(self.liste, "play_mode", False):
-                try:
-                    self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
-                except Exception:
-                    self.play_after_id = None
-
-            self.root.title(f"PicDj — Sélection ajoutée ({len(paths)} fichiers)")
-            return
-
-        # --- Sinon : 1 seul fichier => TON COMPORTEMENT ACTUEL INCHANGÉ ---
+        # Si des dossiers ont été déposés -> scanner en arrière-plan (Asynchrone)
+        if folder_paths:
+            self.root.title(f"PicDj — Chargement asynchrone de {len(folder_paths)} dossier(s)...")
+            thread = threading.Thread(
+                target=self._scan_folders_async,
+                args=(folder_paths, media_exts),
+                daemon=True
+            )
+            thread.start()
 
 
-        # tenter d'extraire le path via la logique existante de Liste
-        if not self.liste.set_path(items[0]):
-            self.root.title("PicDj — fichier introuvable")
-            return
-
-        path = self.liste.path
-
-        # charger l'image via l'ImageHandler (doit remplir self.ih.original)
-        try:
-            self.ih.charger(path)
-        except Exception as e:
-            self.root.title(f"PicDj — Erreur: {e}")
-            return
-
-        # afficher le nom dans le titre
-        self.root.title(f"PicDj — {path.name}")
-
-        # supprimer le hint si présent
-        if self.ui.hint_id is not None:
-            try:
-                self.ui.canvas.delete(self.ui.hint_id)
-            except Exception:
-                pass
-            self.ui.hint_id = None
-
-        # APPEND-ONLY : ajouter le dossier complet à la fin de la liste principale (sans doublons)
-        folder = path.parent
-        extensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"]
-
-        # longueur avant ajout
-        base_len = len(self.liste.image_list)
-
-        def _get_sort_key(p: Path):
-            try:
-                st = p.stat()
-                return (st.st_mtime, st.st_ctime, p.name.lower())
-            except Exception:
-                return (0, 0, p.name.lower())
-
-        # images triées du dossier déposé (par date du fichier)
-        new_images = sorted(
-            [p for p in folder.iterdir() if p.suffix.lower() in extensions],
-            key=_get_sort_key
-        )
-
-        # éviter les doublons (Path est hashable)
-        existing = set(self.liste.image_list)
-        to_add = [p for p in new_images if p not in existing]
-
-        # append-only + positionnement EXACT sur l’élément déposé
-        if to_add:
-            self.liste.image_list.extend(to_add)
-            # Si en mode sublist, ajouter aussi au backup principal pour persister
-            if getattr(self.liste, "sub_list_playback", False) and self._main_backup is not None:
-                main_existing = set(self._main_backup)
-                to_add_main = [p for p in to_add if p not in main_existing]
-                if to_add_main:
-                    self._main_backup.extend(to_add_main)
-            try:
-                # position exacte à l'intérieur du segment nouvellement ajouté
-                offset = to_add.index(path)
-                self.liste.current_index = base_len + offset
-            except ValueError:
-                # si le path était déjà présent (rare), retrouver son index global
-                try:
-                    self.liste.current_index = self.liste.image_list.index(path)
-                except ValueError:
-                    # garde-fou : se placer sur le début du segment ajouté
-                    self.liste.current_index = base_len if self.liste.image_list else -1
-        else:
-            # rien de nouveau : se placer sur l’élément existant correspondant
-            try:
-                self.liste.current_index = self.liste.image_list.index(path)
-            except ValueError:
-                # fallback: rester au dernier index connu si possible
-                self.liste.current_index = min(base_len - 1, len(self.liste.image_list) - 1)
-
-        # 🔧 RESYNC déterministe : le tout 1er "Précédent" vise l’élément précédent global
-        if self.liste.image_list and self.liste.current_index != -1:
-            self.liste.previous_index = (self.liste.current_index - 1) % len(self.liste.image_list)
-        else:
-            self.liste.previous_index = -1
-
-        # Annuler tout timer en cours (éventuel diaporama existant)
-        if getattr(self, "play_after_id", None) is not None:
-            try:
-                self.root.after_cancel(self.play_after_id)
-            except Exception:
-                pass
-            self.play_after_id = None
-
-        # afficher immédiatement l'image courante (celle réellement déposée)
-        try:
-            self.root.charger_image_courante()
-        except Exception:
-            # fallback : recharger direct et rendre
-            try:
-                self.ih.charger(path)
-                if getattr(self.root, "inversion_colors_active", False):
-                    self.ih.invert_colors()
-                self.ui.render_fit()
-            except Exception:
-                pass
-
-        # si on est en mode lecture, re-planifier la suite à partir de cette image
-        if getattr(self.liste, "play_mode", False):
-            try:
-                self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
-            except Exception:
-                self.play_after_id = None
 
 
 
@@ -1525,7 +1494,6 @@ class EventHandler:
 
     def _on_kp0_start_record(self, event=None):
         """KP_0 : arme l'enregistrement (la prochaine pression 1..9 marque le début)."""
-        # Impossible de créer des boucles depuis la sublist
         if getattr(self.liste, "sub_list_playback", False):
             self.root.title("PicDj — Action impossible (mode sublist)")
             return "break"
@@ -1533,27 +1501,23 @@ class EventHandler:
         self.loop_recording = True
         self.loop_record_key = None
         self.loop_start_index = None
-        self.root.title("PicDj — Enreg. boucle: appuie 1..9 pour le début")
+        self.video_loop_start_time = None
+
+        if self.liste.is_current_video() and getattr(self, "vh", None):
+            cur_t = self.vh.current_time
+            m, s = divmod(int(cur_t), 60)
+            self.root.title(f"PicDj — Enreg. boucle vidéo: appuie 1..9 pour fixer le début (actuel: {m:02d}:{s:02d})")
+        else:
+            self.root.title("PicDj — Enreg. boucle: appuie 1..9 pour le début")
         return "break"
 
-
     def _on_kp_digit(self, key: int, event=None):
-        """
-        KP_1..9 :
-        - Enregistrement actif :
-            1ère pression => choisir la touche, mémoriser début (index courant)
-            2e pression (même touche) => mémoriser fin, créer/écraser boucle, lecture immédiate depuis le début
-        - Sinon :
-            si boucle existe => (re)lancer depuis le début (même si elle joue déjà)
-            sinon => message 'aucune boucle'
-        """
-        # Impossible d'utiliser les boucles depuis la sublist
         if getattr(self.liste, "sub_list_playback", False):
             self.root.title("PicDj — Action impossible (mode sublist)")
             return "break"
 
         if not getattr(self.liste, "image_list", None):
-            self.root.title("PicDj — Aucune image")
+            self.root.title("PicDj — Aucun média")
             return "break"
 
         cur_idx = int(getattr(self.liste, "current_index", -1))
@@ -1561,53 +1525,89 @@ class EventHandler:
             self.root.title("PicDj — Index invalide")
             return "break"
 
+        is_vid = self.liste.is_current_video()
+
         # Enregistrement ?
         if self.loop_recording:
-            if self.loop_record_key is None:
+            if is_vid and getattr(self, "vh", None):
+                cur_t = self.vh.current_time
+                if self.loop_record_key is None:
+                    self.loop_record_key = key
+                    self.video_loop_start_time = cur_t
+                    m, s = divmod(int(cur_t), 60)
+                    self.root.title(f"PicDj — Boucle Vidéo {key}: début = {m:02d}:{s:02d}. Re-appuie {key} pour la fin.")
+                    return "break"
+
+                if self.loop_record_key == key:
+                    start_t = self.video_loop_start_time if self.video_loop_start_time is not None else 0.0
+                    end_t = cur_t
+                    if start_t > end_t:
+                        start_t, end_t = end_t, start_t
+                    interval_ms = int(getattr(self.liste, "diaporama_intervalle", 2000) or 2000)
+                    
+                    self.loop_bindings[key] = {
+                        "type": "video_subloop",
+                        "video_path": str(self.liste.get_current_path()),
+                        "start_time": start_t,
+                        "end_time": end_t,
+                        "interval_ms": interval_ms
+                    }
+
+                    self.loop_recording = False
+                    self.loop_record_key = None
+                    self.video_loop_start_time = None
+
+                    self._activate_loop(key, jump_to_start=True)
+                    return "break"
+
+                self.loop_record_key = key
+                self.video_loop_start_time = cur_t
+                m, s = divmod(int(cur_t), 60)
+                self.root.title(f"PicDj — Boucle Vidéo {key}: début = {m:02d}:{s:02d}. Re-appuie {key} pour la fin.")
+                return "break"
+
+            else:
+                # Boucle sur une plage d'images
+                if self.loop_record_key is None:
+                    self.loop_record_key = key
+                    self.loop_start_index = cur_idx
+                    self.root.title(f"PicDj — Boucle {key}: début = #{cur_idx}. Re-appuie {key} pour la fin.")
+                    return "break"
+
+                if self.loop_record_key == key:
+                    start = int(self.loop_start_index)
+                    end = int(cur_idx)
+                    interval_ms = int(getattr(self.liste, "diaporama_intervalle", 2000) or 2000)
+                    self.loop_bindings[key] = {"type": "image_range", "start": start, "end": end, "interval_ms": interval_ms}
+
+                    self.loop_recording = False
+                    self.loop_record_key = None
+                    self.loop_start_index = None
+
+                    try:
+                        if start <= end:
+                            segment_paths = self.liste.image_list[start:end+1]
+                        else:
+                            segment_paths = self.liste.image_list[start:] + self.liste.image_list[:end+1]
+                        self.ih.cache.start_prewarm_async(segment_paths)
+                    except Exception:
+                        pass
+
+                    self._activate_loop(key, jump_to_start=True)
+                    return "break"
+
                 self.loop_record_key = key
                 self.loop_start_index = cur_idx
                 self.root.title(f"PicDj — Boucle {key}: début = #{cur_idx}. Re-appuie {key} pour la fin.")
                 return "break"
 
-            if self.loop_record_key == key:
-                start = int(self.loop_start_index)
-                end = int(cur_idx)
-                interval_ms = int(getattr(self.liste, "diaporama_intervalle", 2000) or 2000)
-                self.loop_bindings[key] = {"start": start, "end": end, "interval_ms": interval_ms}
-
-                # quitter le mode enregistrement
-                self.loop_recording = False
-                self.loop_record_key = None
-                self.loop_start_index = None
-
-                # préchargement du segment (wrap compris)
-                try:
-                    if start <= end:
-                        segment_paths = self.liste.image_list[start:end+1]
-                    else:
-                        segment_paths = self.liste.image_list[start:] + self.liste.image_list[:end+1]
-                    self.ih.cache.start_prewarm_async(segment_paths)
-                except Exception:
-                    pass
-
-                # activer la boucle AU DÉBUT
-                self._activate_loop(key, jump_to_start=True)
-                return "break"
-
-            # changement de touche pendant l'enregistrement
-            self.loop_record_key = key
-            self.loop_start_index = cur_idx
-            self.root.title(f"PicDj — Boucle {key}: début = #{cur_idx}. Re-appuie {key} pour la fin.")
-            return "break"
-
-        # Pas en enregistrement : comportement performance (restart & play)
+        # Pas en enregistrement : activer la boucle
         if key in self.loop_bindings:
             self._activate_loop(key, jump_to_start=True)
             return "break"
 
         self.root.title(f"PicDj — Aucune boucle sur {key}")
         return "break"
-
 
     def _on_kp_decimal_exit(self, event=None):
         """KP '.' : quitter la boucle active (si présente) et restaurer la vitesse globale."""
@@ -1617,41 +1617,55 @@ class EventHandler:
             return "break"
         self.root.title("PicDj — Aucune boucle active")
         return "break"
-    
+
     def _activate_loop(self, key: int, jump_to_start: bool = True, auto_play: bool = True):
-        """Active la boucle key (1..9), applique sa vitesse dédiée et lance la lecture."""
         data = self.loop_bindings.get(key)
         if not data:
             self.root.title(f"PicDj — Aucune boucle sur {key}")
             return
 
         self.active_loop_key = key
-        # Feedback visuel pour le mode All Loops
         all_loops_suffix = " [Sequential Mode 🔄]" if self.all_loops_active else ""
 
-        # Sauvegarder l'intervalle courant une seule fois pour pouvoir restaurer
         if self._interval_backup is None:
             try:
                 self._interval_backup = int(self.liste.diaporama_intervalle or 2000)
             except Exception:
                 self._interval_backup = 2000
 
-        # Vitesse à appliquer :
-        # 1) si la boucle a déjà sa vitesse => on l'utilise
-        # 2) sinon => on retombe sur la vitesse globale mémorisée _main_interval_ms
         try:
             loop_ms = data.get("interval_ms", None)
             if loop_ms is None:
                 loop_ms = int(getattr(self, "_main_interval_ms", 2000) or 2000)
             self.liste.diaporama_intervalle = int(loop_ms)
         except Exception:
-            # garde-fou
             self.liste.diaporama_intervalle = int(getattr(self, "_main_interval_ms", 2000) or 2000)
 
-        # Bornes et position de départ
+        # Cas Boucle Vidéo Sub-segment
+        if data.get("type") == "video_subloop":
+            v_path = Path(data.get("video_path", ""))
+            start_t = float(data.get("start_time", 0.0))
+            end_t = float(data.get("end_time", 0.0))
+
+            if v_path in self.liste.image_list:
+                self.liste.current_index = self.liste.image_list.index(v_path)
+                self.root.charger_image_courante()
+
+            if getattr(self, "vh", None):
+                self.vh.set_loop_bounds(start_t, end_t)
+                self.vh.seek(start_t)
+                if auto_play:
+                    self.vh.start_playback()
+
+            sm, ss = divmod(int(start_t), 60)
+            em, es = divmod(int(end_t), 60)
+            self.root.title(f"PicDj — ▶️ Boucle Vidéo {key} [{sm:02d}:{ss:02d} -> {em:02d}:{es:02d}]{all_loops_suffix}")
+            return
+
+        # Cas Boucle d'Images
         try:
-            start = int(data["start"])
-            end   = int(data["end"])
+            start = int(data.get("start", 0))
+            end   = int(data.get("end", 0))
         except Exception:
             self.root.title(f"PicDj — Boucle {key} invalide")
             return
@@ -1664,7 +1678,6 @@ class EventHandler:
             except Exception:
                 pass
 
-        # S'il faut (re)lancer la lecture proprement
         if auto_play:
             self.liste.play_mode = True
             if getattr(self, "music_manager", None):
@@ -1682,17 +1695,16 @@ class EventHandler:
 
         self.root.title(f"PicDj — ▶️ Boucle {key} [{start}→{end}] @ {self.liste.diaporama_intervalle} ms{all_loops_suffix}")
 
-
-
     def _deactivate_loop(self):
-        """Stoppe la boucle active et restaure la vitesse globale si possible."""
         key = self.active_loop_key
         self.active_loop_key = None
-        self.all_loops_active = False # Désactiver systématiquement le mode All Loops
+        self.all_loops_active = False
+
+        if getattr(self, "vh", None):
+            self.vh.clear_loop_bounds()
 
         restored = None
         if self._interval_backup is not None:
-            # Récupérer l'intervalle global sauvegardé avant l'entrée dans la boucle
             try:
                 restored = int(self._interval_backup)
             except Exception:
@@ -1700,7 +1712,6 @@ class EventHandler:
             finally:
                 self._interval_backup = None
 
-        # Appliquer la vitesse restaurée (si on l'a) et la mémoriser comme vitesse "main"
         if restored is not None:
             try:
                 self.liste.diaporama_intervalle = restored
@@ -1711,17 +1722,16 @@ class EventHandler:
             except Exception:
                 self._main_interval_ms = restored
         else:
-            # Pas de backup (cas défensif) : mémoriser simplement la valeur courante comme "main"
             try:
                 self._main_interval_ms = int(self.liste.diaporama_intervalle or 2000)
             except Exception:
                 self._main_interval_ms = 2000
 
-        # Si on reste en lecture, repartir le timer proprement
         if getattr(self.liste, "play_mode", False):
             self._reset_play_timer()
 
         self.root.title("PicDj — Boucle arrêtée" + (f" (touche {key})" if key else ""))
+
 
     def _loop_manual_next_prev(self, cur: int, direction: int) -> int:
         """
@@ -1962,6 +1972,10 @@ class EventHandler:
                     "active_loop_key": self.active_loop_key,
                     "all_loops_active": self.all_loops_active
                 },
+                "video": {
+                    "volume": self.vh.video_volume if getattr(self, "vh", None) else 1.0,
+                    "muted": self.vh.video_muted if getattr(self, "vh", None) else False
+                },
                 "ui": {
                     "ping_pong_active": self.ping_pong_active
                 }
@@ -2044,11 +2058,17 @@ class EventHandler:
             
             self.all_loops_active = loop_data.get("all_loops_active", False)
 
-            # --- 3. UI ---
+            # --- 3. Vidéo ---
+            v_data = data.get("video", {})
+            if getattr(self, "vh", None):
+                self.vh.set_volume(v_data.get("volume", 1.0))
+                self.vh.video_muted = v_data.get("muted", False)
+
+            # --- 4. UI ---
             ui_data = data.get("ui", {})
             self.ping_pong_active = ui_data.get("ping_pong_active", False)
 
-            # --- 4. Musique ---
+            # --- 5. Musique ---
             m_data = data.get("music", {})
             if self.music_manager:
                 self.music_manager.clear_playlist()
@@ -2068,7 +2088,7 @@ class EventHandler:
                     # Reprendre à la position (converti en secondes pour play())
                     self.music_manager.play_track(m_idx, start_time=m_pos_ms / 1000.0)
                 
-            # --- 5. Finalisation ---
+            # --- 6. Finalisation ---
             # Charger l'image
             if self.liste.image_list and self.liste.current_index != -1:
                 self.root.charger_image_courante()
@@ -2085,6 +2105,7 @@ class EventHandler:
                     self.music_manager.pause()
 
             self.root.title(f"PicDj — Session chargée ({os.path.basename(file_path)}) ✅")
+
 
         except Exception as e:
             self.root.title(f"PicDj — Erreur chargement : {e}")

@@ -1,0 +1,236 @@
+# video_handler.py
+
+import vlc
+import time
+from pathlib import Path
+
+class VideoHandler:
+    def __init__(self, root, ui, image_handler):
+        self.root = root
+        self.ui = ui
+        self.ih = image_handler
+        
+        # Instance VLC
+        self.vlc_instance = vlc.Instance("--quiet", "--no-xlib")
+        self.player = self.vlc_instance.media_player_new()
+        
+        # Attacher l'événement natif de fin de lecture VLC
+        self.event_manager = self.player.event_manager()
+        self.event_manager.event_attach(vlc.EventType.MediaPlayerEndReached, self._on_vlc_end_reached)
+        
+        self.current_path = None
+        self.duration = 0.0      # secondes
+        self.current_time = 0.0  # secondes
+        
+        self.video_volume = 1.0  # 0.0 à 1.0
+        self.video_muted = False
+        
+        self.loop_start_time = None  # sec
+        self.loop_end_time = None    # sec
+        
+        self.is_playing = False
+        self.is_paused = False
+        self._loop_timer_id = None
+
+    def is_video_file(self, path: Path) -> bool:
+        if not path:
+            return False
+        video_exts = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".ogv"}
+        return path.suffix.lower() in video_exts
+
+    def charger_video(self, path: Path):
+        """Ouvre et initialise la vidéo dans le Canvas Tkinter via VLC."""
+        self.fermer()
+        if not path or not path.exists():
+            return
+            
+        self.current_path = path
+        try:
+            hwnd = self.ui.canvas.winfo_id()
+            self.player.set_hwnd(hwnd)
+            
+            # Utiliser le média préchargé si disponible dans MediaCacheManager
+            media = None
+            if hasattr(self.root, 'mcm') and self.root.mcm:
+                media = self.root.mcm.get_vlc_media(path)
+                
+            if not media:
+                media = self.vlc_instance.media_new(str(path))
+                
+            self.player.set_media(media)
+            
+            # Configurer volume et mute
+            self.player.audio_set_volume(int(self.video_volume * 100))
+            self.player.audio_set_mute(self.video_muted)
+            
+            # Déclencher la lecture sans sleep bloquant sur le UI
+            self.player.play()
+            
+            dur_ms = self.player.get_length()
+            self.duration = float(dur_ms / 1000.0) if dur_ms > 0 else 0.0
+            
+            self._update_title(0.0)
+            print(f"[VideoHandler VLC] Chargé : {path.name}")
+        except Exception as e:
+            print(f"[VideoHandler VLC] Erreur chargement : {e}")
+
+    def start_playback(self):
+        """Lance la lecture vidéo."""
+        if not self.current_path:
+            return
+        self.is_playing = True
+        self.is_paused = False
+        self.player.play()
+        self._start_loop_timer()
+
+    def pause_playback(self):
+        """Met la lecture en pause."""
+        self.is_paused = True
+        self.player.pause()
+
+    def unpause_playback(self):
+        """Reprend la lecture."""
+        self.is_paused = False
+        self.player.play()
+
+    def stop_playback(self):
+        """Arrête la lecture."""
+        self.is_playing = False
+        self.is_paused = False
+        self._stop_loop_timer()
+        try:
+            self.player.stop()
+        except Exception:
+            pass
+
+    def seek(self, time_sec: float):
+        """Se déplace à un timestamp donné."""
+        if not self.current_path:
+            return
+        ms = int(time_sec * 1000.0)
+        self.player.set_time(ms)
+        self.current_time = time_sec
+        self._update_title(time_sec)
+
+    def set_loop_bounds(self, start_sec: float, end_sec: float):
+        """Fixe le segment de boucle vidéo."""
+        if start_sec is not None and end_sec is not None and start_sec > end_sec:
+            start_sec, end_sec = end_sec, start_sec
+        self.loop_start_time = start_sec
+        self.loop_end_time = end_sec
+
+    def clear_loop_bounds(self):
+        """Efface la boucle vidéo."""
+        self.loop_start_time = None
+        self.loop_end_time = None
+
+    def _start_loop_timer(self):
+        self._stop_loop_timer()
+        self._check_loop_status()
+
+    def _stop_loop_timer(self):
+        if self._loop_timer_id is not None:
+            try:
+                self.root.after_cancel(self._loop_timer_id)
+            except Exception:
+                pass
+            self._loop_timer_id = None
+
+    def _on_vlc_end_reached(self, event):
+        """Événement déclenché PAR VLC uniquement quand la vidéo atteint réellement 100%."""
+        def handle_ui():
+            if self.is_playing and self.loop_end_time is None:
+                self.stop_playback()
+                if hasattr(self.root, "eh"):
+                    self.root.eh.on_video_ended()
+
+        try:
+            self.root.after(0, handle_ui)
+        except Exception:
+            pass
+
+    def _check_loop_status(self):
+        """Mise à jour du timestamp du titre et gestion du bouclage intra-vidéo."""
+        if not self.is_playing or not self.current_path:
+            return
+            
+        try:
+            ms = self.player.get_time()
+            if ms > 0:
+                self.current_time = float(ms / 1000.0)
+                
+            dur_ms = self.player.get_length()
+            if dur_ms > 0:
+                self.duration = float(dur_ms / 1000.0)
+                
+            # Boucle intra-vidéo
+            if self.loop_end_time is not None and self.current_time >= self.loop_end_time:
+                loop_start = self.loop_start_time if self.loop_start_time is not None else 0.0
+                self.player.set_time(int(loop_start * 1000.0))
+                self.current_time = loop_start
+                
+            self._update_title(self.current_time)
+        except Exception:
+            pass
+            
+        self._loop_timer_id = self.root.after(100, self._check_loop_status)
+
+    def _update_title(self, cur_time_sec: float):
+        """Met à jour le titre avec le timestamp et le volume vidéo."""
+        if not self.current_path:
+            return
+        cur_min, cur_sec = divmod(int(cur_time_sec), 60)
+        tot_min, tot_sec = divmod(int(self.duration), 60)
+        
+        vol_pct = int(self.video_volume * 100)
+        audio_status = "🔇" if self.video_muted else f"🔊 {vol_pct}%"
+        
+        loop_str = ""
+        if self.loop_start_time is not None and self.loop_end_time is not None:
+            s_m, s_s = divmod(int(self.loop_start_time), 60)
+            e_m, e_s = divmod(int(self.loop_end_time), 60)
+            loop_str = f" 🔁 [{s_m:02d}:{s_s:02d} -> {e_m:02d}:{e_s:02d}]"
+            
+        base_title = f"PicDj — 🎬 {self.current_path.name} [{cur_min:02d}:{cur_sec:02d} / {tot_min:02d}:{tot_sec:02d}]{loop_str} (Vidéo {audio_status})"
+        
+        if hasattr(self.root, 'music_manager') and self.root.music_manager and getattr(self.root.music_manager, 'playlist', None):
+            idx = getattr(self.root.music_manager, 'current_index', -1)
+            if 0 <= idx < len(self.root.music_manager.playlist):
+                track_name = self.root.music_manager.playlist[idx].name
+                base_title += f" 🎵 {track_name}"
+                
+        self.root.title(base_title)
+
+    # --- Contrôles Volume & Mute Vidéo ---
+
+    def toggle_mute(self):
+        self.video_muted = not self.video_muted
+        self.player.audio_set_mute(self.video_muted)
+        self._update_title(self.current_time)
+        return self.video_muted
+
+    def set_volume(self, volume: float):
+        self.video_volume = max(0.0, min(1.0, volume))
+        self.player.audio_set_volume(int(self.video_volume * 100))
+        self._update_title(self.current_time)
+
+    def monter_volume(self):
+        self.set_volume(self.video_volume + 0.1)
+
+    def baisser_volume(self):
+        self.set_volume(self.video_volume - 0.1)
+
+    def fermer(self):
+        """Ferme la vidéo courante et libère explicitement les médias de la mémoire."""
+        self.is_playing = False
+        self.is_paused = False
+        self._stop_loop_timer()
+        try:
+            self.player.stop()
+            self.player.set_media(None)
+        except Exception:
+            pass
+        self.current_path = None
+        self.duration = 0.0
+        self.current_time = 0.0
+        self.clear_loop_bounds()

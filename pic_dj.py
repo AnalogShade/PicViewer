@@ -10,6 +10,10 @@ from image_handler import ImageHandler
 from event_handler import EventHandler
 from musique import MusicManager
 
+from video_handler import VideoHandler
+from media_cache_manager import MediaCacheManager
+from logger import init_logger
+
 def resource_path(relative_path):
     """ Get absolute path to resource, works for dev and for PyInstaller """
     try:
@@ -22,6 +26,7 @@ def resource_path(relative_path):
 class PicDj(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
+        self.logger = init_logger()
         self.initialise_variables()
         self.create_components()
         self.eh.connect_events()
@@ -43,9 +48,11 @@ class PicDj(TkinterDnD.Tk):
     def create_components(self):
         self.ui = UI(self) 
         self.ih = ImageHandler()
+        self.vh = VideoHandler(self, self.ui, self.ih)
+        self.mcm = MediaCacheManager(self, self.ih, self.vh)
         self.liste = Liste()
         self.music_manager = MusicManager(self)
-        self.eh = EventHandler(self, self.ui, self.ih, self.liste, self.music_manager)
+        self.eh = EventHandler(self, self.ui, self.ih, self.liste, self.music_manager, self.vh)
         
     def title(self, string=None):
         if string is None:
@@ -66,29 +73,36 @@ class PicDj(TkinterDnD.Tk):
         self.title(self._base_title)
         
     def charger_image_depuis_index(self):
-        path = self.liste.image_list[self.liste.current_index]
-        try:
-            self.ih.charger(path)
-            self.title(f"PicDj — {path.name}")
-            self.ui.render_fit()
-        except Exception as e:
-            self.title(f"Erreur : {e}")
+        self.charger_image_courante()
 
-           
-    
-                
     def charger_image_courante(self):
         path = self.liste.get_current_path()
         if not path:
             return
+
+        # Notification du MediaCacheManager pour la fenêtre glissante [Prev, Cur, Next]
         try:
-            self.ih.charger(path)
-            if self.inversion_colors_active:
-                self.ih.invert_colors()
-            self.title(f"PicDj — {path.name}")
-            self.ui.render_fit()
+            prev_p, next_p = self.eh.obtenir_chemins_fenetre_active()
+            self.mcm.update_active_window(path, prev_p, next_p)
+        except Exception:
+            pass
+
+        try:
+            if self.vh.is_video_file(path):
+                self.vh.charger_video(path)
+                if self.liste.play_mode:
+                    self.vh.start_playback()
+            else:
+                self.vh.fermer()
+                self.ih.charger(path)
+                if self.inversion_colors_active:
+                    self.ih.invert_colors()
+                self.title(f"PicDj — {path.name}")
+                self.ui.render_fit()
         except Exception as e:
             self.title(f"Erreur : {e}")
+
+
 
     
 
