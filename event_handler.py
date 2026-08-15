@@ -433,6 +433,10 @@ class EventHandler:
                 else:
                     return self._on_kp_digit(d, event)
 
+            # --- Touche 0 de la rangée du haut (Mode Vidéo uniquement : Boucle infinie ON/OFF) ---
+            if (ks == "0" or ch == "0" or kc == 48) and not ks.startswith("KP_") and kc != 96:
+                return self.toggle_video_loop(event)
+
             # --- Multiplication (asterisque) : mode "Toutes les boucles" ---
             if ks in ("KP_Multiply", "asterisk") or ch == "*" or kc in (106,):
                 return self.toggle_all_loops(event)
@@ -445,6 +449,12 @@ class EventHandler:
             return None
         except Exception:
             return None
+
+    def toggle_video_loop(self, event=None):
+        """Touche 0 (rangée du haut) : bascule la répétition en boucle de la vidéo courante."""
+        if getattr(self, "vh", None) and self.liste.is_current_video():
+            self.vh.toggle_entire_video_loop()
+        return "break"
 
 
 

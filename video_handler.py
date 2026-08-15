@@ -33,6 +33,7 @@ class VideoHandler:
         
         self.loop_start_time = None  # sec
         self.loop_end_time = None    # sec
+        self.loop_entire_video = False # Répétition en boucle de la vidéo entière (Touche 0 du haut)
         
         self.is_playing = False
         self.is_paused = False
@@ -165,6 +166,15 @@ class VideoHandler:
         self.loop_start_time = start_sec
         self.loop_end_time = end_sec
 
+    def toggle_entire_video_loop(self):
+        """Bascule on/off la répétition en boucle de la vidéo courante entière (Touche 0)."""
+        self.loop_entire_video = not getattr(self, "loop_entire_video", False)
+        if self.loop_entire_video:
+            if not self.is_playing:
+                self.start_playback()
+        self._update_title(self.current_time)
+        return self.loop_entire_video
+
     def clear_loop_bounds(self):
         """Efface la boucle vidéo."""
         self.loop_start_time = None
@@ -188,8 +198,8 @@ class VideoHandler:
             is_active = self.is_playing or getattr(self.root.liste, 'play_mode', False)
             if not is_active:
                 return
-            if self.loop_end_time is not None:
-                # Si une boucle intra-vidéo est active, reboucler au point de départ
+            if getattr(self, "loop_entire_video", False) or self.loop_end_time is not None:
+                # Si la boucle vidéo ou une boucle intra-vidéo est active, reboucler au début
                 loop_start = self.loop_start_time if self.loop_start_time is not None else 0.0
                 self.player.set_time(int(loop_start * 1000.0))
                 self.player.play()
@@ -225,7 +235,7 @@ class VideoHandler:
             if dur_ms > 0:
                 self.duration = float(dur_ms / 1000.0)
                 
-            # Boucle intra-vidéo
+            # Bouclage intra-vidéo si défini via raccourcis clavier
             if self.loop_end_time is not None and self.current_time >= self.loop_end_time:
                 loop_start = self.loop_start_time if self.loop_start_time is not None else 0.0
                 self.player.set_time(int(loop_start * 1000.0))
@@ -234,8 +244,7 @@ class VideoHandler:
             self._update_title(self.current_time)
         except Exception:
             pass
-            
-        if self.is_playing:
+        finally:
             self._loop_timer_id = self.root.after(100, self._check_loop_status)
 
     def _update_title(self, cur_time_sec: float):
@@ -249,7 +258,9 @@ class VideoHandler:
         audio_status = "🔇" if self.video_muted else f"🔊 {vol_pct}%"
         
         loop_str = ""
-        if self.loop_start_time is not None and self.loop_end_time is not None:
+        if getattr(self, "loop_entire_video", False):
+            loop_str = " 🔁 [Boucle infinie active]"
+        elif self.loop_start_time is not None and self.loop_end_time is not None:
             s_m, s_s = divmod(int(self.loop_start_time), 60)
             e_m, e_s = divmod(int(self.loop_end_time), 60)
             loop_str = f" 🔁 [{s_m:02d}:{s_s:02d} -> {e_m:02d}:{e_s:02d}]"
@@ -280,6 +291,7 @@ class VideoHandler:
         """Ferme la vidéo courante et libère explicitement les médias de la mémoire."""
         self.is_playing = False
         self.is_paused = False
+        self.loop_entire_video = False
         self._stop_loop_timer()
         try:
             self.player.stop()
