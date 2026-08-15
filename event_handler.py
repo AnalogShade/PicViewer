@@ -338,10 +338,7 @@ class EventHandler:
             if self.liste.current_index != -1:
                 self.root.charger_image_courante()
                 if getattr(self.liste, "play_mode", False):
-                    try:
-                        self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
-                    except Exception:
-                        self.play_after_id = None
+                    self._reset_play_timer()
             else:
                 self.ui.render_fit()
 
@@ -368,10 +365,7 @@ class EventHandler:
 
             # si on est en lecture, re-planifier depuis zéro (compteur réinitialisé)
             if getattr(self.liste, "play_mode", False):
-                try:
-                    self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
-                except Exception:
-                    self.play_after_id = None
+                self._reset_play_timer()
         else:
             # Sécurité : si image_list vide mais sub_list non vide (rare), resynchroniser
             if getattr(self.liste, "sub_list", None):
@@ -1031,15 +1025,9 @@ class EventHandler:
             # afficher tout de suite
             self.root.charger_image_courante()
 
-            # si en lecture, annuler ancien timer puis re-planifier proprement
+            # si en lecture, re-planifier proprement
             if self.liste.play_mode:
-                if getattr(self, "play_after_id", None) is not None:
-                    try:
-                        self.root.after_cancel(self.play_after_id)
-                    except Exception:
-                        pass
-                    self.play_after_id = None
-                self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+                self._reset_play_timer()
 
             return
 
@@ -1081,13 +1069,11 @@ class EventHandler:
         # Afficher immédiatement la bonne image principale (si elle existe)
         if self.liste.current_index != -1:
             self.root.charger_image_courante()
+            if self.liste.play_mode:
+                self._reset_play_timer()
         else:
             self.root.title("PicDj — Mode normal restauré 📂")
             return
-
-        # Si on est en lecture, re-planifier depuis zéro (compteur réinitialisé)
-        if self.liste.play_mode:
-            self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
 
         self.root.title("PicDj — Mode normal restauré 📂")
 

@@ -47,11 +47,16 @@ class VideoHandler:
 
     def charger_video(self, path: Path):
         """Ouvre et initialise la vidéo dans le Canvas Tkinter via VLC."""
-        self.fermer()
         if not path or not path.exists():
             return
             
+        self._stop_loop_timer()
+        self.clear_loop_bounds()
+        self.loop_entire_video = False
         self.current_path = path
+        self.duration = 0.0
+        self.current_time = 0.0
+
         try:
             # S'assurer que le canvas est un fond noir pur (pas de logo ni d'image précédente)
             if hasattr(self.ui, 'masquer_logo_et_hint'):
@@ -76,10 +81,9 @@ class VideoHandler:
             
             # Déclencher la lecture sans sleep bloquant sur le UI
             self.player.play()
-            if getattr(self.root.liste, 'play_mode', False):
-                self.is_playing = True
-                self.is_paused = False
-                self._start_loop_timer()
+            self.is_playing = True
+            self.is_paused = False
+            self._start_loop_timer()
             
             # Rendre la sous-fenêtre vidéo VLC transparente aux clics souris pour que Tkinter
             # reçoive le double-clic (plein écran) et la molette directement sur le Canvas.
@@ -244,6 +248,15 @@ class VideoHandler:
         try:
             state = self.player.get_state()
             if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error):
+                # Si la vidéo a atteint la fin alors qu'elle devait jouer :
+                if state == vlc.State.Ended:
+                    if getattr(self, "loop_entire_video", False) or self.loop_end_time is not None:
+                        self._on_vlc_end_reached(None)
+                    elif hasattr(self.root, "eh"):
+                        self.is_playing = False
+                        self.is_paused = False
+                        self._stop_loop_timer()
+                        self.root.eh.on_video_ended()
                 return
 
             ms = self.player.get_time()
