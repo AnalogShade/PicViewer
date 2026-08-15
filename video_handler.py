@@ -162,14 +162,27 @@ class VideoHandler:
     def toggle_entire_video_loop(self):
         """Bascule on/off la répétition en boucle de la vidéo courante entière (Touche 0)."""
         self.loop_entire_video = not getattr(self, "loop_entire_video", False)
+        
+        # S'assurer que le mode lecture globale continue reste toujours actif
+        if hasattr(self.root, "liste"):
+            self.root.liste.play_mode = True
+
+        state = self.player.get_state()
         if self.loop_entire_video:
-            try:
-                state = self.player.get_state()
-                if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error) or not self.is_playing:
-                    self.player.stop()
-                    self.start_playback()
-            except Exception:
+            if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error) or not self.is_playing:
+                self.player.stop()
                 self.start_playback()
+        else:
+            # Si on désactive la boucle alors que la vidéo était déjà terminée ou à l'arrêt,
+            # enchaîner immédiatement sur le média suivant !
+            if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error) or not self.is_playing:
+                if hasattr(self.root, "eh"):
+                    self.root.after(0, self.root.eh.on_video_ended)
+            else:
+                self.is_playing = True
+                self.is_paused = False
+                self._start_loop_timer()
+
         self._update_title(self.current_time)
         return self.loop_entire_video
 

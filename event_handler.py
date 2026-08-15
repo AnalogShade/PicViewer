@@ -454,6 +454,7 @@ class EventHandler:
         """Touche 0 (rangée du haut) : bascule la répétition en boucle de la vidéo courante."""
         if getattr(self, "vh", None) and self.liste.is_current_video():
             self.vh.toggle_entire_video_loop()
+            self.liste.play_mode = True
         return "break"
 
 
