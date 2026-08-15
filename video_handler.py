@@ -82,6 +82,10 @@ class VideoHandler:
             
             # Déclencher la lecture sans sleep bloquant sur le UI
             self.player.play()
+            if getattr(self.root.liste, 'play_mode', False):
+                self.is_playing = True
+                self.is_paused = False
+                self._start_loop_timer()
             
             # Rendre la sous-fenêtre vidéo VLC transparente aux clics souris pour que Tkinter
             # reçoive le double-clic (plein écran) et la molette directement sur le Canvas.
@@ -181,7 +185,8 @@ class VideoHandler:
     def _on_vlc_end_reached(self, event):
         """Événement déclenché PAR VLC uniquement quand la vidéo atteint réellement 100%."""
         def handle_ui():
-            if not self.is_playing:
+            is_active = self.is_playing or getattr(self.root.liste, 'play_mode', False)
+            if not is_active:
                 return
             if self.loop_end_time is not None:
                 # Si une boucle intra-vidéo est active, reboucler au point de départ

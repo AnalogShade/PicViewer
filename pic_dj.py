@@ -100,6 +100,8 @@ class PicDj(TkinterDnD.Tk):
                     self.ih.invert_colors()
                 self.title(f"PicDj — {path.name}")
                 self.ui.render_fit()
+                if self.liste.play_mode and hasattr(self, 'eh') and self.eh:
+                    self.eh._reset_play_timer()
         except Exception as e:
             self.title(f"Erreur : {e}")
 

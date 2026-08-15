@@ -503,7 +503,8 @@ class EventHandler:
     def _reset_play_timer(self):
         """
         Si la lecture est active, annule le timer courant et le re-planifie
-        à partir de zéro (diaporama_intervalle).
+        à partir de zéro (diaporama_intervalle) uniquement pour les images.
+        Pour les vidéos, c'est l'événement de fin de vidéo VLC qui gère la transition.
         """
         if not self.liste.play_mode:
             return
@@ -513,6 +514,10 @@ class EventHandler:
             except Exception:
                 pass
             self.play_after_id = None
+
+        if self.liste.is_current_video():
+            return
+
         try:
             self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
         except Exception:
@@ -1144,6 +1149,7 @@ class EventHandler:
                     self._main_backup.extend(to_add_main)
 
             if is_first_batch:
+                self.liste.play_mode = True
                 self.liste.current_index = 0
                 self.liste.previous_index = -1
                 self.root.charger_image_courante()
