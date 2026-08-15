@@ -508,8 +508,9 @@ class EventHandler:
     def _reset_play_timer(self):
         """
         Si la lecture est active, annule le timer courant et le re-planifie
-        à partir de zéro (diaporama_intervalle) uniquement pour les images.
-        Pour les vidéos, c'est l'événement de fin de vidéo VLC qui gère la transition.
+        à partir de zéro (diaporama_intervalle).
+        Pour les vidéos hors Sync Audio, c'est l'événement de fin de vidéo VLC qui gère la transition.
+        En mode Sync Audio (touche T), les vidéos changent également au tempo détecté.
         """
         if not self.liste.play_mode:
             return
@@ -520,7 +521,7 @@ class EventHandler:
                 pass
             self.play_after_id = None
 
-        if self.liste.is_current_video():
+        if self.liste.is_current_video() and not getattr(self, "audio_sync_active", False):
             return
 
         try:
@@ -846,7 +847,8 @@ class EventHandler:
         self.root.charger_image_courante()
 
         try:
-            self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+            if self.audio_sync_active or not self.liste.is_current_video():
+                self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
         except Exception:
             self.play_after_id = None
 
@@ -1455,6 +1457,7 @@ class EventHandler:
     def toggle_audio_sync(self, event=None):
         """
         Bascule l'activation de la synchronisation automatique du tempo audio (touche T).
+        Prend en charge aussi bien les images que les vidéos.
         """
         if not self.audio_bpm_listener:
             self.root.title("PicDj — Erreur : Module Audio BPM non disponible")
@@ -1465,13 +1468,16 @@ class EventHandler:
         if self.audio_sync_active:
             started = self.audio_bpm_listener.start()
             if started:
+                self.liste.play_mode = True
                 self.root.title("PicDj — 🎵 Sync Audio Active (Écoute du son système...)")
+                self._reset_play_timer()
             else:
                 self.audio_sync_active = False
                 self.root.title("PicDj — Erreur lors du démarrage de la capture WASAPI")
         else:
             self.audio_bpm_listener.stop()
             self.root.title("PicDj — ⏹️ Sync Audio Désactivée")
+            self._reset_play_timer()
 
     def _on_audio_bpm_update(self, bpm, interval_ms):
         """

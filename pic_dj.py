@@ -93,6 +93,8 @@ class PicDj(TkinterDnD.Tk):
                 self.vh.charger_video(path)
                 if self.liste.play_mode:
                     self.vh.start_playback()
+                if self.liste.play_mode and hasattr(self, 'eh') and getattr(self.eh, 'audio_sync_active', False):
+                    self.eh._reset_play_timer()
             else:
                 self.vh.fermer()
                 self.ih.charger(path)
