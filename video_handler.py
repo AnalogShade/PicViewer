@@ -67,14 +67,7 @@ class VideoHandler:
             hwnd = self.ui.canvas.winfo_id()
             self.player.set_hwnd(hwnd)
             
-            # Utiliser le média préchargé si disponible dans MediaCacheManager
-            media = None
-            if hasattr(self.root, 'mcm') and self.root.mcm:
-                media = self.root.mcm.get_vlc_media(path)
-                
-            if not media:
-                media = self.vlc_instance.media_new(str(path))
-                
+            media = self.vlc_instance.media_new(str(path))
             self.player.set_media(media)
             
             # Configurer volume et mute
@@ -307,14 +300,13 @@ class VideoHandler:
         self.set_volume(self.video_volume - 0.1)
 
     def fermer(self):
-        """Ferme la vidéo courante et libère explicitement les médias de la mémoire."""
+        """Ferme la vidéo courante et libère les ressources."""
         self.is_playing = False
         self.is_paused = False
         self.loop_entire_video = False
         self._stop_loop_timer()
         try:
             self.player.stop()
-            self.player.set_media(None)
         except Exception:
             pass
         self.current_path = None
