@@ -170,7 +170,12 @@ class VideoHandler:
         """Bascule on/off la répétition en boucle de la vidéo courante entière (Touche 0)."""
         self.loop_entire_video = not getattr(self, "loop_entire_video", False)
         if self.loop_entire_video:
-            if not self.is_playing:
+            try:
+                state = self.player.get_state()
+                if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error) or not self.is_playing:
+                    self.player.stop()
+                    self.start_playback()
+            except Exception:
                 self.start_playback()
         self._update_title(self.current_time)
         return self.loop_entire_video
@@ -199,10 +204,18 @@ class VideoHandler:
             if not is_active:
                 return
             if getattr(self, "loop_entire_video", False) or self.loop_end_time is not None:
-                # Si la boucle vidéo ou une boucle intra-vidéo est active, reboucler au début
-                loop_start = self.loop_start_time if self.loop_start_time is not None else 0.0
-                self.player.set_time(int(loop_start * 1000.0))
-                self.player.play()
+                # Si la boucle vidéo ou une boucle intra-vidéo est active, redémarrer proprement
+                loop_start = self.loop_start_time if (self.loop_start_time is not None and not getattr(self, "loop_entire_video", False)) else 0.0
+                try:
+                    self.player.stop()
+                    self.player.play()
+                    if loop_start > 0:
+                        self.root.after(50, lambda: self.player.set_time(int(loop_start * 1000.0)))
+                    self.is_playing = True
+                    self.is_paused = False
+                    self._start_loop_timer()
+                except Exception:
+                    pass
                 return
                 
             # Vidéo terminée normalement : transition non-bloquante vers le prochain média
@@ -218,7 +231,7 @@ class VideoHandler:
             pass
 
     def _check_loop_status(self):
-        """Mise à jour du timestamp du titre et gestion du bouclage intra-vidéo."""
+        """Mise à jour du timestamp du titre et gestion du bouclage intra-vidéo et infini."""
         if not self.is_playing or not self.current_path:
             return
             
@@ -234,9 +247,15 @@ class VideoHandler:
             dur_ms = self.player.get_length()
             if dur_ms > 0:
                 self.duration = float(dur_ms / 1000.0)
-                
-            # Bouclage intra-vidéo si défini via raccourcis clavier
-            if self.loop_end_time is not None and self.current_time >= self.loop_end_time:
+
+            # 1. Répétition en boucle infinie de la vidéo entière (Touche 0)
+            if getattr(self, "loop_entire_video", False):
+                if self.duration > 0 and (self.duration - self.current_time) <= 0.15:
+                    self.player.set_time(0)
+                    self.current_time = 0.0
+
+            # 2. Bouclage intra-vidéo si défini via raccourcis clavier
+            elif self.loop_end_time is not None and self.current_time >= self.loop_end_time:
                 loop_start = self.loop_start_time if self.loop_start_time is not None else 0.0
                 self.player.set_time(int(loop_start * 1000.0))
                 self.current_time = loop_start
