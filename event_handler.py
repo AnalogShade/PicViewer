@@ -2131,23 +2131,27 @@ class EventHandler:
                     # Reprendre à la position (converti en secondes pour play())
                     self.music_manager.play_track(m_idx, start_time=m_pos_ms / 1000.0)
                 
-            # --- 6. Finalisation ---
-            # Charger l'image
+            # --- 6. Finalisation & Démarrage de la lecture ---
+            # Activer la lecture globale continue pour la session chargée
+            self.liste.play_mode = True
+
+            # Charger le média courant
             if self.liste.image_list and self.liste.current_index != -1:
                 self.root.charger_image_courante()
             else:
                 self.ui.render_fit()
 
-            # Mode lecture ?
-            should_play = img_data.get("play_mode", False)
-            self.liste.play_mode = should_play
-            if should_play:
-                self._reset_play_timer()
+            # Lancer le lecteur vidéo ou le timer diaporama
+            if self.liste.is_current_video():
+                if getattr(self, "vh", None):
+                    self.vh.start_playback()
             else:
-                if self.music_manager:
-                    self.music_manager.pause()
+                self._reset_play_timer()
 
-            self.root.title(f"PicDj — Session chargée ({os.path.basename(file_path)}) ✅")
+            if getattr(self, "music_manager", None):
+                self.music_manager.unpause()
+
+            self.root.title(f"PicDj — Session chargée et lecture démarrée ({os.path.basename(file_path)}) ▶️")
 
 
         except Exception as e:
