@@ -10,6 +10,7 @@ dist/
 
 # Fichiers temporaires et logs
 *.log
+logs/
 
 # Fichiers spécifiques au projet
 Licence PicDJ..gdoc

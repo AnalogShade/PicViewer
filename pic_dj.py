@@ -65,7 +65,8 @@ class PicDj(TkinterDnD.Tk):
             idx = getattr(self.music_manager, 'current_index', -1)
             if 0 <= idx < len(self.music_manager.playlist):
                 track_name = self.music_manager.playlist[idx].name
-                audio_info = f" 🎵 {track_name}"
+                if track_name not in string:
+                    audio_info = f" 🎵 {track_name}"
                 
         super().title(f"{string}{audio_info}")
 

@@ -1,4 +1,5 @@
 
+import sys
 from tkinterdnd2 import DND_FILES
 import time
 import json
@@ -32,6 +33,7 @@ class EventHandler:
         self._main_backup_current = None
         self.ping_pong_active = False   # mode Ping-Pong (toggle avec KP_Divide)
         self._pre_ping_pong_reverse = None # sauvegarde du sens avant Ping-Pong
+        self._last_wheel_time = 0.0
 
         # --- Sync Audio Tempo ---
         self.audio_sync_active = False
@@ -60,7 +62,6 @@ class EventHandler:
         # --- Extraction vidéo ---
         self.video_extractor = VideoExtractor(self.root, self.ui, self.liste)
 
-
         self._configurer_drag_and_drop()
 
     def connect_events(self):
@@ -71,6 +72,9 @@ class EventHandler:
         self.root.bind("<Left>", self.afficher_image_précédente)
         self.root.bind("<Right>", self.afficher_image_suivante)
         self.root.bind("<Tab>", self.afficher_image_suivante)
+        self.root.bind_all("<Tab>", self.afficher_image_suivante)
+        self.root.bind_all("<Shift-Tab>", self.afficher_image_précédente)
+        self.root.bind_all("<ISO_Left_Tab>", self.afficher_image_précédente)
         self.root.bind("<space>", self.toggle_play_mode)
         self.root.bind("<Up>", self.monter_volume)
         self.root.bind("<Down>", self.baisser_volume)
@@ -394,6 +398,12 @@ class EventHandler:
             ch = getattr(event, "char", "") or ""
             kc = int(getattr(event, "keycode", 0) or 0)
 
+            # --- Navigation Tabulation (Tab -> Suivant / Shift+Tab -> Précédent) ---
+            if ks == "Tab" or kc == 9:
+                return self.afficher_image_suivante(event)
+            if ks in ("ISO_Left_Tab", "BackTab"):
+                return self.afficher_image_précédente(event)
+
             # --- Slash du pavé numérique ---
             if ks in ("KP_Divide", "KP_Slash", "slash") or ch == "/" or kc in (111, 106):
                 return self.toggle_ping_pong(event)
@@ -515,23 +525,25 @@ class EventHandler:
 
     def on_mouse_wheel(self, event):
         """
-        Change d'image avec la molette :
-        - molette vers le bas  -> image suivante
-        - molette vers le haut -> image précédente
+        Change de média (image / vidéo) avec la molette :
+        - molette vers le bas  -> média suivant
+        - molette vers le haut -> média précédent
         Fonctionne sur Windows, macOS et Linux (X11).
         """
+        now = time.time()
+        if (now - self._last_wheel_time) < 0.08:
+            return
+        self._last_wheel_time = now
+
         try:
-            # 1) Windows / macOS : event.delta (souvent ±120 multiples)
             delta = getattr(event, "delta", None)
             if delta is not None and delta != 0:
-                # Normaliser : sur Windows delta positif => wheel up
                 if delta < 0:
                     self.afficher_image_suivante()
                 else:
                     self.afficher_image_précédente()
                 return
 
-            # 2) Linux X11 : event.num == 4 (up) / 5 (down)
             num = getattr(event, "num", None)
             if num is not None:
                 if num == 5:
@@ -539,15 +551,7 @@ class EventHandler:
                 elif num == 4:
                     self.afficher_image_précédente()
                 return
-
-            # 3) Fallback défensif : si on tombe ici, essayer delta signé
-            if delta is not None:
-                if delta < 0:
-                    self.afficher_image_suivante()
-                elif delta > 0:
-                    self.afficher_image_précédente()
         except Exception:
-            # ne pas faire planter l'application pour un événement inattendu
             pass
 
 
@@ -1323,6 +1327,19 @@ class EventHandler:
         except Exception:
             setattr(self.liste, "path", None)
 
+        # Fermer la vidéo si active et vider le cache média
+        try:
+            if hasattr(self, "vh") and self.vh:
+                self.vh.fermer()
+        except Exception:
+            pass
+
+        try:
+            if hasattr(self.root, "mcm") and self.root.mcm:
+                self.root.mcm.clear_all()
+        except Exception:
+            pass
+
         # Vider l'image chargée dans l'ImageHandler pour forcer un rendu "vide"
         try:
             self.ih.original = None
@@ -1333,7 +1350,7 @@ class EventHandler:
         except Exception:
             pass
 
-        # Mettre le titre et faire le rendu (UI affichera le hint)
+        # Mettre le titre et faire le rendu (UI réaffichera le logo et le hint d'accueil)
         self.root.title("PicDj — Liste vidée")
         try:
             self.ui.render_fit()
@@ -1894,7 +1911,17 @@ class EventHandler:
         # 6. Gérer l'affichage de l'image suivante
         if n == 0:
             self.liste.current_index = -1
-            self.root.title("PicDj — Rebus (Plus d'images)")
+            self.root.title("PicDj — Rebus (Plus de médias)")
+            try:
+                if hasattr(self, "vh") and self.vh:
+                    self.vh.fermer()
+            except Exception:
+                pass
+            try:
+                if hasattr(self.root, "mcm") and self.root.mcm:
+                    self.root.mcm.clear_all()
+            except Exception:
+                pass
             try:
                 self.ih.original = None
                 self.ih.tk = None

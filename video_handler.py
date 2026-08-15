@@ -10,8 +10,14 @@ class VideoHandler:
         self.ui = ui
         self.ih = image_handler
         
-        # Instance VLC
-        self.vlc_instance = vlc.Instance("--quiet", "--no-xlib")
+        # Instance VLC avec désactivation des événements souris et masquage du curseur
+        self.vlc_instance = vlc.Instance(
+            "--quiet",
+            "--no-xlib",
+            "--no-mouse-events",
+            "--mouse-hide-timeout=0",
+            "--no-video-title-show"
+        )
         self.player = self.vlc_instance.media_player_new()
         
         # Attacher l'événement natif de fin de lecture VLC
@@ -46,6 +52,17 @@ class VideoHandler:
             
         self.current_path = path
         try:
+            # S'assurer que le canvas est un fond noir pur (pas de logo ni d'image précédente)
+            if hasattr(self.ui, 'masquer_logo_et_hint'):
+                self.ui.masquer_logo_et_hint()
+            if getattr(self.ui, 'image_id', None) is not None:
+                try:
+                    self.ui.canvas.delete(self.ui.image_id)
+                except Exception:
+                    pass
+                self.ui.image_id = None
+                self.ui.tk_image = None
+
             hwnd = self.ui.canvas.winfo_id()
             self.player.set_hwnd(hwnd)
             
@@ -66,6 +83,10 @@ class VideoHandler:
             # Déclencher la lecture sans sleep bloquant sur le UI
             self.player.play()
             
+            # Rendre la sous-fenêtre vidéo VLC transparente aux clics souris pour que Tkinter
+            # reçoive le double-clic (plein écran) et la molette directement sur le Canvas.
+            self.root.after(100, self._rendre_sous_fenetres_souris_transparentes)
+
             dur_ms = self.player.get_length()
             self.duration = float(dur_ms / 1000.0) if dur_ms > 0 else 0.0
             
@@ -73,6 +94,27 @@ class VideoHandler:
             print(f"[VideoHandler VLC] Chargé : {path.name}")
         except Exception as e:
             print(f"[VideoHandler VLC] Erreur chargement : {e}")
+
+    def _rendre_sous_fenetres_souris_transparentes(self):
+        """
+        Désactive la capture souris de la sous-fenêtre vidéo native VLC pour que les clics,
+        le double-clic (plein écran) et la molette de souris soient directement transmis au Canvas Tkinter.
+        """
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            parent_hwnd = self.ui.canvas.winfo_id()
+            
+            def enum_proc(hwnd, lparam):
+                user32.EnableWindow(hwnd, False)
+                return True
+
+            WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            proc = WNDENUMPROC(enum_proc)
+            user32.EnumChildWindows(parent_hwnd, proc, 0)
+        except Exception:
+            pass
 
     def start_playback(self):
         """Lance la lecture vidéo."""
@@ -139,10 +181,21 @@ class VideoHandler:
     def _on_vlc_end_reached(self, event):
         """Événement déclenché PAR VLC uniquement quand la vidéo atteint réellement 100%."""
         def handle_ui():
-            if self.is_playing and self.loop_end_time is None:
-                self.stop_playback()
-                if hasattr(self.root, "eh"):
-                    self.root.eh.on_video_ended()
+            if not self.is_playing:
+                return
+            if self.loop_end_time is not None:
+                # Si une boucle intra-vidéo est active, reboucler au point de départ
+                loop_start = self.loop_start_time if self.loop_start_time is not None else 0.0
+                self.player.set_time(int(loop_start * 1000.0))
+                self.player.play()
+                return
+                
+            # Vidéo terminée normalement : transition non-bloquante vers le prochain média
+            self.is_playing = False
+            self.is_paused = False
+            self._stop_loop_timer()
+            if hasattr(self.root, "eh"):
+                self.root.eh.on_video_ended()
 
         try:
             self.root.after(0, handle_ui)
@@ -155,6 +208,10 @@ class VideoHandler:
             return
             
         try:
+            state = self.player.get_state()
+            if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error):
+                return
+
             ms = self.player.get_time()
             if ms > 0:
                 self.current_time = float(ms / 1000.0)
@@ -173,7 +230,8 @@ class VideoHandler:
         except Exception:
             pass
             
-        self._loop_timer_id = self.root.after(100, self._check_loop_status)
+        if self.is_playing:
+            self._loop_timer_id = self.root.after(100, self._check_loop_status)
 
     def _update_title(self, cur_time_sec: float):
         """Met à jour le titre avec le timestamp et le volume vidéo."""
@@ -192,13 +250,6 @@ class VideoHandler:
             loop_str = f" 🔁 [{s_m:02d}:{s_s:02d} -> {e_m:02d}:{e_s:02d}]"
             
         base_title = f"PicDj — 🎬 {self.current_path.name} [{cur_min:02d}:{cur_sec:02d} / {tot_min:02d}:{tot_sec:02d}]{loop_str} (Vidéo {audio_status})"
-        
-        if hasattr(self.root, 'music_manager') and self.root.music_manager and getattr(self.root.music_manager, 'playlist', None):
-            idx = getattr(self.root.music_manager, 'current_index', -1)
-            if 0 <= idx < len(self.root.music_manager.playlist):
-                track_name = self.root.music_manager.playlist[idx].name
-                base_title += f" 🎵 {track_name}"
-                
         self.root.title(base_title)
 
     # --- Contrôles Volume & Mute Vidéo ---

@@ -33,11 +33,28 @@ class UI:
     def _configurer_fenetre(self):
         self.root.title("PicViewer — glisse une image ici 🖼️")
         self.root.minsize(500, 350)
-        self.root.configure(bg="#000")
+        self.root.configure(bg="#000", cursor="none")
 
     def _creer_canvas(self):
         self.canvas = tk.Canvas(self.root, bg="#000", highlightthickness=0, cursor="none")
         self.canvas.pack(fill="both", expand=True)
+
+    def masquer_logo_et_hint(self):
+        """Supprime le logo et le texte d'aide du canvas pour ne laisser qu'un fond noir pur."""
+        if getattr(self, "hint_id", None) is not None:
+            try:
+                self.canvas.delete(self.hint_id)
+            except Exception:
+                pass
+            self.hint_id = None
+
+        if getattr(self, "logo_id", None) is not None:
+            try:
+                self.canvas.delete(self.logo_id)
+            except Exception:
+                pass
+            self.logo_id = None
+            self.logo_tk_image = None
 
     def _afficher_texte_hint(self):
         """
@@ -301,20 +318,7 @@ class UI:
             return
 
         # S'il y a une image à afficher, on supprime le hint et le logo pour éviter qu'il ne transparaisse
-        if getattr(self, "hint_id", None) is not None:
-            try:
-                self.canvas.delete(self.hint_id)
-            except Exception:
-                pass
-            self.hint_id = None
-            
-        if getattr(self, "logo_id", None) is not None:
-            try:
-                self.canvas.delete(self.logo_id)
-            except Exception:
-                pass
-            self.logo_id = None
-            self.logo_tk_image = None
+        self.masquer_logo_et_hint()
 
         cw = max(1, self.canvas.winfo_width())
         ch = max(1, self.canvas.winfo_height())

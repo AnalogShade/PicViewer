@@ -3,23 +3,25 @@
 import sys
 import os
 import logging
-from datetime import datetime
 from pathlib import Path
 
 class PicDjLogger:
     """
-    Système de log léger pour PicDj.
-    - Crée un dossier 'PicDj_débogage' sur le Bureau.
+    Système de log pour PicDj.
+    - Crée un dossier 'logs' directement dans le dossier du projet.
+    - Écrase le fichier 'picdj.log' à chaque lancement (dernière exécution uniquement).
     - Enregistre toutes les sorties console (print, stdout, stderr, exceptions) avec horodatage.
     """
     def __init__(self):
         try:
-            desktop = Path(os.path.expanduser("~")) / "Desktop"
-            self.log_dir = desktop / "PicDj_débogage"
+            if getattr(sys, 'frozen', False):
+                base_dir = Path(sys.executable).parent
+            else:
+                base_dir = Path(__file__).resolve().parent
+
+            self.log_dir = base_dir / "logs"
             self.log_dir.mkdir(exist_ok=True)
-            
-            today = datetime.now().strftime("%Y-%m-%d")
-            self.log_file = self.log_dir / f"PicDj_debug_{today}.log"
+            self.log_file = self.log_dir / "picdj.log"
             
             log_format = "[%(asctime)s] [%(levelname)s] %(message)s"
             date_format = "%Y-%m-%d %H:%M:%S"
@@ -30,6 +32,7 @@ class PicDjLogger:
                 
             logging.basicConfig(
                 filename=str(self.log_file),
+                filemode="w",
                 level=logging.INFO,
                 format=log_format,
                 datefmt=date_format,
@@ -41,7 +44,7 @@ class PicDjLogger:
             self.logger.info("==========================================")
             self.logger.info("=== Démarrage de PicDj (Session Log) ===")
             self.logger.info("==========================================")
-            print(f"[PicDjLogger] Fichier de log actif sur le Bureau : {self.log_file}")
+            print(f"[PicDjLogger] Fichier de log actif : {self.log_file}")
         except Exception as e:
             print(f"[PicDjLogger] Erreur initialisation logger: {e}")
 
