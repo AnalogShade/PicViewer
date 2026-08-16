@@ -88,7 +88,14 @@ class EventHandler:
         
         
         self.root.bind("<plus>", self.accelerer)
+        self.root.bind("<KP_Add>", self.accelerer)
+        self.root.bind("+", self.accelerer)
+        self.root.bind("=", self.accelerer)
+        self.root.bind("<equal>", self.accelerer)
+
         self.root.bind("<minus>", self.ralentir)
+        self.root.bind("<KP_Subtract>", self.ralentir)
+        self.root.bind("-", self.ralentir)
         self.ui.canvas.bind("<Configure>", self.on_resize)
 
         #gérer les lettres du clavier
@@ -397,6 +404,12 @@ class EventHandler:
                 return self.afficher_image_suivante(event)
             if ks in ("ISO_Left_Tab", "BackTab"):
                 return self.afficher_image_précédente(event)
+
+            # --- Touches Plus / Moins (+ / -) du pavé numérique et clavier principal ---
+            if ks in ("KP_Add", "plus", "equal") or ch in ("+", "=") or kc in (107, 187, 61):
+                return self.accelerer(event)
+            if ks in ("KP_Subtract", "minus", "underscore") or ch in ("-", "_") or kc in (109, 189, 54):
+                return self.ralentir(event)
 
             # --- Slash du pavé numérique ---
             if ks in ("KP_Divide", "KP_Slash", "slash") or ch == "/" or kc in (111, 106):
@@ -844,37 +857,40 @@ class EventHandler:
 
         self.liste.previous_index = self.liste.current_index
         self.liste.current_index = nxt
-        self.root.charger_image_courante()
+        self.root.charger_image_courante(from_slideshow=True)
 
         try:
-            if self.audio_sync_active or not self.liste.is_current_video():
+            if getattr(self.liste, "play_mode", False) and (self.audio_sync_active or not self.liste.is_current_video()):
                 self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
         except Exception:
             self.play_after_id = None
 
-
-
-
-
-
     def accelerer(self, event=None):
         if getattr(self, "audio_sync_active", False):
-            ratios = [0.25, 0.5, 1.0, 2.0, 4.0]
+            ratios = [0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0]
             cur_r = getattr(self, "audio_sync_multiplier", 1.0)
-            idx = min(len(ratios) - 1, (ratios.index(cur_r) if cur_r in ratios else 2) + 1)
+            idx = min(range(len(ratios)), key=lambda i: abs(ratios[i] - cur_r))
+            if idx < len(ratios) - 1:
+                idx += 1
             self.audio_sync_multiplier = ratios[idx]
-            if getattr(self, "last_audio_bpm", 0) > 0:
+            if getattr(self, "last_audio_bpm", 0) > 0 and getattr(self, "last_audio_base_interval", 0) > 0:
                 self._on_audio_bpm_update(self.last_audio_bpm, self.last_audio_base_interval)
-            return
+            else:
+                eff = max(10, int(self.liste.diaporama_intervalle / 2))
+                self.liste.diaporama_intervalle = eff
+                self._reset_play_timer()
+                r_str = self._format_audio_sync_ratio(self.audio_sync_multiplier)
+                self.root.title(f"PicDj — 🎵 Sync Audio{r_str} ({eff} ms/img)")
+            return "break"
 
         cur = int(self.liste.diaporama_intervalle or 0)
         if cur <= 0:
             cur = 1
 
         if cur < 200:
-            new_val = max(1, cur // 2)
+            new_val = max(10, cur // 2)
         else:
-            new_val = max(1, cur - 100)
+            new_val = max(10, cur - 100)
 
         if new_val != cur:
             self.liste.diaporama_intervalle = new_val
@@ -889,21 +905,30 @@ class EventHandler:
             if getattr(self.liste, "play_mode", False):
                 self._reset_play_timer()
 
+            self.root.title(f"PicDj — Vitesse : {self.liste.diaporama_intervalle} ms/img")
             print(f"Vitesse augmentée. Nouveau délai : {self.liste.diaporama_intervalle} ms")
-
+        return "break"
 
     def ralentir(self, event=None):
         if getattr(self, "audio_sync_active", False):
-            ratios = [0.25, 0.5, 1.0, 2.0, 4.0]
+            ratios = [0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0]
             cur_r = getattr(self, "audio_sync_multiplier", 1.0)
-            idx = max(0, (ratios.index(cur_r) if cur_r in ratios else 2) - 1)
+            idx = min(range(len(ratios)), key=lambda i: abs(ratios[i] - cur_r))
+            if idx > 0:
+                idx -= 1
             self.audio_sync_multiplier = ratios[idx]
-            if getattr(self, "last_audio_bpm", 0) > 0:
+            if getattr(self, "last_audio_bpm", 0) > 0 and getattr(self, "last_audio_base_interval", 0) > 0:
                 self._on_audio_bpm_update(self.last_audio_bpm, self.last_audio_base_interval)
-            return
+            else:
+                eff = max(10, int(self.liste.diaporama_intervalle * 2))
+                self.liste.diaporama_intervalle = eff
+                self._reset_play_timer()
+                r_str = self._format_audio_sync_ratio(self.audio_sync_multiplier)
+                self.root.title(f"PicDj — 🎵 Sync Audio{r_str} ({eff} ms/img)")
+            return "break"
 
         cur = int(self.liste.diaporama_intervalle or 0)
-        new_val = max(1, cur + 100)
+        new_val = max(10, cur + 100)
         self.liste.diaporama_intervalle = new_val
 
         if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
@@ -914,7 +939,9 @@ class EventHandler:
         if getattr(self.liste, "play_mode", False):
             self._reset_play_timer()
 
+        self.root.title(f"PicDj — Vitesse : {self.liste.diaporama_intervalle} ms/img")
         print(f"Vitesse diminuée. Nouveau délai : {self.liste.diaporama_intervalle} ms")
+        return "break"
 
 
 
@@ -1479,6 +1506,17 @@ class EventHandler:
             self.root.title("PicDj — ⏹️ Sync Audio Désactivée")
             self._reset_play_timer()
 
+    def _format_audio_sync_ratio(self, ratio: float) -> str:
+        """Formate le ratio multiplicateur/diviseur de tempo audio de façon lisible."""
+        if abs(ratio - 1.0) < 0.001:
+            return ""
+        elif ratio < 1.0:
+            div = int(round(1.0 / ratio))
+            return f" [÷{div}]"
+        else:
+            mult = int(round(ratio)) if ratio == int(ratio) else ratio
+            return f" [x{mult}]"
+
     def _on_audio_bpm_update(self, bpm, interval_ms):
         """
         Callback appelé par le thread AudioBpmListener lors d'une nouvelle mesure de BPM.
@@ -1503,7 +1541,7 @@ class EventHandler:
                 if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
                     self.loop_bindings[self.active_loop_key]["interval_ms"] = int(effective_interval_ms)
 
-                r_str = f" [Ratio x{ratio:g}]" if ratio != 1.0 else ""
+                r_str = self._format_audio_sync_ratio(ratio)
                 self.root.title(f"PicDj — 🎵 Sync Audio : {bpm:.1f} BPM{r_str} ({effective_interval_ms} ms/img)")
                 
                 # Réinitialiser le timer si le diaporama tourne

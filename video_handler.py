@@ -257,6 +257,13 @@ class VideoHandler:
                         self.is_paused = False
                         self._stop_loop_timer()
                         self.root.eh.on_video_ended()
+                elif state == vlc.State.Error:
+                    print(f"[VideoHandler VLC] État d'erreur détecté sur {self.current_path.name if self.current_path else 'média'}. Récupération automatique...")
+                    self.is_playing = False
+                    self.is_paused = False
+                    self._stop_loop_timer()
+                    if hasattr(self.root, "eh") and getattr(self.root.liste, 'play_mode', False):
+                        self.root.after(50, self.root.eh.on_video_ended)
                 return
 
             ms = self.player.get_time()

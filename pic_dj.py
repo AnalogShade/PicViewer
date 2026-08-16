@@ -76,7 +76,7 @@ class PicDj(TkinterDnD.Tk):
     def charger_image_depuis_index(self):
         self.charger_image_courante()
 
-    def charger_image_courante(self):
+    def charger_image_courante(self, from_slideshow=False):
         path = self.liste.get_current_path()
         if not path:
             return
@@ -93,7 +93,7 @@ class PicDj(TkinterDnD.Tk):
                 self.vh.charger_video(path)
                 if self.liste.play_mode:
                     self.vh.start_playback()
-                if self.liste.play_mode and hasattr(self, 'eh') and getattr(self.eh, 'audio_sync_active', False):
+                if not from_slideshow and self.liste.play_mode and hasattr(self, 'eh') and getattr(self.eh, 'audio_sync_active', False):
                     self.eh._reset_play_timer()
             else:
                 self.vh.fermer()
@@ -102,7 +102,7 @@ class PicDj(TkinterDnD.Tk):
                     self.ih.invert_colors()
                 self.title(f"PicDj — {path.name}")
                 self.ui.render_fit()
-                if self.liste.play_mode and hasattr(self, 'eh') and self.eh:
+                if not from_slideshow and self.liste.play_mode and hasattr(self, 'eh') and self.eh:
                     self.eh._reset_play_timer()
         except Exception as e:
             self.title(f"Erreur : {e}")
