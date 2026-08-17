@@ -458,10 +458,13 @@ class EventHandler:
             return None
 
     def toggle_video_loop(self, event=None):
-        """Touche 0 (rangée du haut) : bascule la répétition en boucle de la vidéo courante."""
-        if getattr(self, "vh", None) and self.liste.is_current_video():
-            self.vh.toggle_entire_video_loop()
+        """Touche 0 (rangée du haut) : bascule la répétition en boucle des vidéos."""
+        if getattr(self, "vh", None):
+            is_loop = self.vh.toggle_entire_video_loop()
             self.liste.play_mode = True
+            if not self.liste.is_current_video():
+                state_str = "ACTIVÉE 🔁" if is_loop else "DÉSACTIVÉE ⏹️"
+                self.root.title(f"PicDj — Boucle vidéo {state_str}")
         return "break"
 
 
@@ -2048,7 +2051,8 @@ class EventHandler:
                 },
                 "video": {
                     "volume": self.vh.video_volume if getattr(self, "vh", None) else 1.0,
-                    "muted": self.vh.video_muted if getattr(self, "vh", None) else False
+                    "muted": self.vh.video_muted if getattr(self, "vh", None) else False,
+                    "loop_entire_video": getattr(self.vh, "loop_entire_video", False) if getattr(self, "vh", None) else False
                 },
                 "ui": {
                     "ping_pong_active": self.ping_pong_active
@@ -2137,6 +2141,7 @@ class EventHandler:
             if getattr(self, "vh", None):
                 self.vh.set_volume(v_data.get("volume", 1.0))
                 self.vh.video_muted = v_data.get("muted", False)
+                self.vh.loop_entire_video = v_data.get("loop_entire_video", False)
 
             # --- 4. UI ---
             ui_data = data.get("ui", {})

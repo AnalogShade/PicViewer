@@ -52,7 +52,6 @@ class VideoHandler:
             
         self._stop_loop_timer()
         self.clear_loop_bounds()
-        self.loop_entire_video = False
         self.current_path = path
         self.duration = 0.0
         self.current_time = 0.0
@@ -171,23 +170,28 @@ class VideoHandler:
         if hasattr(self.root, "liste"):
             self.root.liste.play_mode = True
 
-        state = self.player.get_state()
-        if self.loop_entire_video:
-            if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error) or not self.is_playing:
-                self.player.stop()
-                self.start_playback()
-        else:
-            # Si on désactive la boucle alors que la vidéo était déjà terminée ou à l'arrêt,
-            # enchaîner immédiatement sur le média suivant !
-            if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error) or not self.is_playing:
-                if hasattr(self.root, "eh"):
-                    self.root.after(0, self.root.eh.on_video_ended)
-            else:
-                self.is_playing = True
-                self.is_paused = False
-                self._start_loop_timer()
+        if self.current_path and self.player:
+            try:
+                state = self.player.get_state()
+                if self.loop_entire_video:
+                    if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error) or not self.is_playing:
+                        self.player.stop()
+                        self.start_playback()
+                else:
+                    # Si on désactive la boucle alors que la vidéo était déjà terminée ou à l'arrêt,
+                    # enchaîner immédiatement sur le média suivant !
+                    if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error) or not self.is_playing:
+                        if hasattr(self.root, "eh"):
+                            self.root.after(0, self.root.eh.on_video_ended)
+                    else:
+                        self.is_playing = True
+                        self.is_paused = False
+                        self._start_loop_timer()
+            except Exception:
+                pass
 
-        self._update_title(self.current_time)
+        if self.current_path:
+            self._update_title(self.current_time)
         return self.loop_entire_video
 
     def clear_loop_bounds(self):
@@ -336,7 +340,6 @@ class VideoHandler:
         """Ferme la vidéo courante et libère les ressources."""
         self.is_playing = False
         self.is_paused = False
-        self.loop_entire_video = False
         self._stop_loop_timer()
         try:
             self.player.stop()

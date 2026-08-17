@@ -273,6 +273,7 @@ class UI:
             "L : Toggle sublist playback\n\n"
             
             "=== Media Loops (Numpad) ===\n"
+            "0 (Top Row) : Toggle infinite loop playback for videos (repeats video; persists across video changes)\n"
             "Numpad 0 (or Insert) : Arm a loop recording (Image Range or Video Sub-segment).\n"
             "   (1. For Video: Go to start position, press Numpad 0,\n"
             "    2. Go to end position, press Numpad 1 to 9 to save in-point & out-point)\n"
