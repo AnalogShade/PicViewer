@@ -38,6 +38,8 @@ class VideoHandler:
         self.is_playing = False
         self.is_paused = False
         self._loop_timer_id = None
+        self._current_hwnd = None
+        self._last_ended_trigger_time = 0.0
 
     def is_video_file(self, path: Path) -> bool:
         if not path:
@@ -46,7 +48,7 @@ class VideoHandler:
         return path.suffix.lower() in video_exts
 
     def charger_video(self, path: Path):
-        """Ouvre et initialise la vidéo dans le Canvas Tkinter via VLC."""
+        """Ouvre et initialise la vidéo dans le Canvas Tkinter via VLC de manière fluide et sécurisée."""
         if not path or not path.exists():
             return
             
@@ -57,7 +59,13 @@ class VideoHandler:
         self.current_time = 0.0
 
         try:
-            # S'assurer que le canvas est un fond noir pur (pas de logo ni d'image précédente)
+            # 1. Arrêt propre du décodage précédent pour libérer les surfaces Direct3D
+            try:
+                self.player.stop()
+            except Exception:
+                pass
+
+            # 2. S'assurer que le canvas est un fond noir pur (pas de logo ni d'image précédente)
             if hasattr(self.ui, 'masquer_logo_et_hint'):
                 self.ui.masquer_logo_et_hint()
             if getattr(self.ui, 'image_id', None) is not None:
@@ -68,27 +76,37 @@ class VideoHandler:
                 self.ui.image_id = None
                 self.ui.tk_image = None
 
+            # 3. Lier le HWND une seule fois pour éviter de ré-accrocher les messages Win32
             hwnd = self.ui.canvas.winfo_id()
-            self.player.set_hwnd(hwnd)
+            if self._current_hwnd != hwnd:
+                self.player.set_hwnd(hwnd)
+                self._current_hwnd = hwnd
             
-            media = self.vlc_instance.media_new(str(path))
+            # 4. Récupérer le média pré-analysé depuis MediaCacheManager ou le créer
+            media = None
+            if hasattr(self.root, "mcm") and self.root.mcm:
+                media = self.root.mcm.get_vlc_media(path)
+            if media is None:
+                media = self.vlc_instance.media_new(str(path), ":file-caching=300")
+
             self.player.set_media(media)
             
             # Configurer volume et mute
             self.player.audio_set_volume(int(self.video_volume * 100))
             self.player.audio_set_mute(self.video_muted)
             
-            # Déclencher la lecture sans sleep bloquant sur le UI
+            # Déclencher la lecture sans sleep bloquant sur l'UI
             self.player.play()
             self.is_playing = True
             self.is_paused = False
             self._start_loop_timer()
             
-            # Rendre la sous-fenêtre vidéo VLC transparente aux clics souris pour que Tkinter
-            # reçoive le double-clic (plein écran) et la molette directement sur le Canvas.
+            # Rendre la sous-fenêtre vidéo VLC transparente aux clics souris
             self.root.after(100, self._rendre_sous_fenetres_souris_transparentes)
 
             dur_ms = self.player.get_length()
+            if dur_ms <= 0 and media:
+                dur_ms = media.get_duration()
             self.duration = float(dur_ms / 1000.0) if dur_ms > 0 else 0.0
             
             self._update_title(0.0)
@@ -102,13 +120,21 @@ class VideoHandler:
         le double-clic (plein écran) et la molette de souris soient directement transmis au Canvas Tkinter.
         """
         try:
+            if not self.is_playing or not self.current_path:
+                return
             import ctypes
             from ctypes import wintypes
             user32 = ctypes.windll.user32
             parent_hwnd = self.ui.canvas.winfo_id()
+            if not parent_hwnd or not user32.IsWindow(parent_hwnd):
+                return
             
             def enum_proc(hwnd, lparam):
-                user32.EnableWindow(hwnd, False)
+                try:
+                    if user32.IsWindow(hwnd):
+                        user32.EnableWindow(hwnd, False)
+                except Exception:
+                    pass
                 return True
 
             WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -211,36 +237,46 @@ class VideoHandler:
                 pass
             self._loop_timer_id = None
 
+    def _handle_video_ended_transition(self):
+        """
+        Gère la fin d'une vidéo avec protection anti-rebond (debounce) stricte.
+        Empêche tout double déclenchement entre l'événement VLC natif et le polling Tkinter.
+        """
+        now = time.time()
+        if (now - self._last_ended_trigger_time) < 0.4:
+            return
+        self._last_ended_trigger_time = now
+
+        is_active = self.is_playing or getattr(self.root.liste, 'play_mode', False)
+        if not is_active:
+            return
+
+        # 1. Répétition en boucle infinie (touche 0) ou boucle intra-vidéo
+        if getattr(self, "loop_entire_video", False) or self.loop_end_time is not None:
+            loop_start = self.loop_start_time if (self.loop_start_time is not None and not getattr(self, "loop_entire_video", False)) else 0.0
+            try:
+                self.player.stop()
+                self.player.play()
+                if loop_start > 0:
+                    self.root.after(50, lambda: self.player.set_time(int(loop_start * 1000.0)))
+                self.is_playing = True
+                self.is_paused = False
+                self._start_loop_timer()
+            except Exception:
+                pass
+            return
+            
+        # 2. Vidéo terminée normalement : transition non-bloquante vers le prochain média
+        self.is_playing = False
+        self.is_paused = False
+        self._stop_loop_timer()
+        if hasattr(self.root, "eh"):
+            self.root.eh.on_video_ended()
+
     def _on_vlc_end_reached(self, event):
         """Événement déclenché PAR VLC uniquement quand la vidéo atteint réellement 100%."""
-        def handle_ui():
-            is_active = self.is_playing or getattr(self.root.liste, 'play_mode', False)
-            if not is_active:
-                return
-            if getattr(self, "loop_entire_video", False) or self.loop_end_time is not None:
-                # Si la boucle vidéo ou une boucle intra-vidéo est active, redémarrer proprement
-                loop_start = self.loop_start_time if (self.loop_start_time is not None and not getattr(self, "loop_entire_video", False)) else 0.0
-                try:
-                    self.player.stop()
-                    self.player.play()
-                    if loop_start > 0:
-                        self.root.after(50, lambda: self.player.set_time(int(loop_start * 1000.0)))
-                    self.is_playing = True
-                    self.is_paused = False
-                    self._start_loop_timer()
-                except Exception:
-                    pass
-                return
-                
-            # Vidéo terminée normalement : transition non-bloquante vers le prochain média
-            self.is_playing = False
-            self.is_paused = False
-            self._stop_loop_timer()
-            if hasattr(self.root, "eh"):
-                self.root.eh.on_video_ended()
-
         try:
-            self.root.after(0, handle_ui)
+            self.root.after(0, self._handle_video_ended_transition)
         except Exception:
             pass
 
@@ -252,15 +288,8 @@ class VideoHandler:
         try:
             state = self.player.get_state()
             if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error):
-                # Si la vidéo a atteint la fin alors qu'elle devait jouer :
                 if state == vlc.State.Ended:
-                    if getattr(self, "loop_entire_video", False) or self.loop_end_time is not None:
-                        self._on_vlc_end_reached(None)
-                    elif hasattr(self.root, "eh"):
-                        self.is_playing = False
-                        self.is_paused = False
-                        self._stop_loop_timer()
-                        self.root.eh.on_video_ended()
+                    self._handle_video_ended_transition()
                 elif state == vlc.State.Error:
                     print(f"[VideoHandler VLC] État d'erreur détecté sur {self.current_path.name if self.current_path else 'média'}. Récupération automatique...")
                     self.is_playing = False
@@ -349,3 +378,4 @@ class VideoHandler:
         self.duration = 0.0
         self.current_time = 0.0
         self.clear_loop_bounds()
+

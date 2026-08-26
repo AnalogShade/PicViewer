@@ -614,8 +614,64 @@ class EventHandler:
         next_path = self.liste.image_list[next_idx] if 0 <= next_idx < total else None
         return prev_path, next_path
 
+    def obtenir_fenetre_prechargement_elargie(self, lookahead=4, lookbehind=2):
+        """
+        Calcule une liste ordonnée de chemins à précharger (avant et arrière)
+        en prenant en compte :
+        - Le mode sous-liste (tous les éléments de la sous-liste sont inclus)
+        - Le mode aléatoire (R)
+        - Le sens de lecture inversé (Shift / Ping-Pong)
+        - La lecture normale séquentielle
+        """
+        if not self.liste.image_list or self.liste.current_index < 0:
+            return []
+
+        total = len(self.liste.image_list)
+        cur_idx = self.liste.current_index
+        paths = []
+
+        # Si on est en sous-liste active, précharger tous les éléments (jusqu'à 30)
+        if getattr(self.liste, "sub_list_playback", False):
+            if total <= 30:
+                return list(self.liste.image_list)
+            lookahead = 8
+            lookbehind = 4
+
+        reverse = getattr(self.liste, "reverse_play", False)
+        direction = -1 if reverse else 1
+
+        # Média courant
+        paths.append(self.liste.image_list[cur_idx])
+
+        # Médias suivants dans la direction de lecture
+        for step in range(1, lookahead + 1):
+            idx = (cur_idx + step * direction) % total
+            p = self.liste.image_list[idx]
+            if p not in paths:
+                paths.append(p)
+
+        # Médias précédents (dans la direction opposée)
+        for step in range(1, lookbehind + 1):
+            idx = (cur_idx - step * direction) % total
+            p = self.liste.image_list[idx]
+            if p not in paths:
+                paths.append(p)
+
+        # Si une sous-liste existe en arrière-plan, précharger ses premiers éléments
+        if not getattr(self.liste, "sub_list_playback", False) and getattr(self.liste, "sub_list", None):
+            for p in self.liste.sub_list[:8]:
+                if p not in paths:
+                    paths.append(p)
+
+        return paths
+
     def on_video_ended(self):
         """Appelée automatiquement par VideoHandler lorsqu'une vidéo arrive à sa fin."""
+        now = time.time()
+        if hasattr(self, "_last_video_ended_time") and (now - self._last_video_ended_time) < 0.35:
+            return
+        self._last_video_ended_time = now
+
         if not self.liste.image_list:
             return
         if self.active_loop_key is not None:
@@ -1017,6 +1073,11 @@ class EventHandler:
         if current_path not in self.liste.sub_list:
             self.liste.sub_list.append(current_path)
             self.root.title(f"PicDj — Ajouté à la sublist ({len(self.liste.sub_list)} image(s))")
+            if hasattr(self.root, "mcm") and self.root.mcm:
+                try:
+                    self.root.mcm.preload_sublist(self.liste.sub_list)
+                except Exception:
+                    pass
 
     def toggle_sublist_playback(self, event=None):
         """
@@ -1052,6 +1113,13 @@ class EventHandler:
                 self.liste.current_index = self.liste.image_list.index(current)
             else:
                 self.liste.current_index = 0
+
+            # Déclencher le préchargement immédiat de toute la sous-liste
+            if hasattr(self.root, "mcm") and self.root.mcm:
+                try:
+                    self.root.mcm.preload_sublist(self.liste.sub_list)
+                except Exception:
+                    pass
 
             self.root.title("PicDj — Mode sublist activé 🌟")
             # afficher tout de suite

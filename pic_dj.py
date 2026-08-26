@@ -81,10 +81,11 @@ class PicDj(TkinterDnD.Tk):
         if not path:
             return
 
-        # Notification du MediaCacheManager pour la fenêtre glissante [Prev, Cur, Next]
+        # Notification du MediaCacheManager pour la fenêtre élargie
         try:
+            window_paths = self.eh.obtenir_fenetre_prechargement_elargie()
             prev_p, next_p = self.eh.obtenir_chemins_fenetre_active()
-            self.mcm.update_active_window(path, prev_p, next_p)
+            self.mcm.update_active_window(path, window_paths=window_paths, previous_path=prev_p, next_path=next_p)
         except Exception:
             pass
 
