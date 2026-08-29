@@ -462,6 +462,8 @@ class EventHandler:
         if getattr(self, "vh", None):
             is_loop = self.vh.toggle_entire_video_loop()
             self.liste.play_mode = True
+            if getattr(self, "audio_sync_active", False) and self.liste.is_current_video():
+                self._reset_play_timer()
             if not self.liste.is_current_video():
                 state_str = "ACTIVÉE 🔁" if is_loop else "DÉSACTIVÉE ⏹️"
                 self.root.title(f"PicDj — Boucle vidéo {state_str}")
@@ -676,6 +678,16 @@ class EventHandler:
             return
         if self.active_loop_key is not None:
             return
+
+        # Si la boucle infinie vidéo (Touche 0) est active, répéter la vidéo sans changer de média
+        if self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "loop_entire_video", False):
+            try:
+                self.vh.seek(0.0)
+                self.vh.start_playback()
+            except Exception:
+                pass
+            return
+
         # Passer au média suivant (séquentiel ou aléatoire selon random_play)
         self.afficher_image_suivante()
 
@@ -890,6 +902,24 @@ class EventHandler:
                                 nxt = start
                         else:
                             nxt = start
+
+        # --- PRIORITÉ: boucle infinie vidéo active (Touche 0) sur la vidéo courante ---
+        elif self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "loop_entire_video", False):
+            # Répéter la même vidéo depuis le début au rythme du tempo ou du diaporama
+            self.liste.previous_index = cur
+            self.liste.current_index = cur
+            try:
+                self.vh.seek(0.0)
+                if not getattr(self.vh, "is_playing", False):
+                    self.vh.start_playback()
+            except Exception:
+                pass
+            try:
+                if getattr(self.liste, "play_mode", False):
+                    self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+            except Exception:
+                self.play_after_id = None
+            return
 
         else:
             # --- Pas de boucle 1..9 : ton comportement existant ---
