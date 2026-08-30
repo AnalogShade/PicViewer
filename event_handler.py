@@ -494,6 +494,48 @@ class EventHandler:
                 return nxt
         return current_key
 
+    def _get_loop_indices(self, key=None):
+        """
+        Retourne la liste ordonnée (sans doublons) des index d'images valides :
+        - Si all_loops_active est vrai et key est None : union de toutes les boucles d'images définies.
+        - Sinon : pour la boucle key spécifiée (ou active_loop_key par défaut).
+        Prend en compte les segments standards (start <= end) et les segments avec wrap (start > end).
+        """
+        if not getattr(self.liste, "image_list", None):
+            return []
+        n = len(self.liste.image_list)
+        if n == 0:
+            return []
+
+        def _extract_from_data(data):
+            if not isinstance(data, dict) or data.get("type") == "video_subloop":
+                return []
+            try:
+                start = max(0, min(int(data.get("start", 0)), n - 1))
+                end = max(0, min(int(data.get("end", 0)), n - 1))
+            except Exception:
+                return []
+            if start <= end:
+                return list(range(start, end + 1))
+            else:
+                return list(range(start, n)) + list(range(0, end + 1))
+
+        if key is None and getattr(self, "all_loops_active", False):
+            all_idx = []
+            seen = set()
+            for k in sorted(self.loop_bindings.keys()):
+                for idx in _extract_from_data(self.loop_bindings[k]):
+                    if idx not in seen:
+                        seen.add(idx)
+                        all_idx.append(idx)
+            return all_idx
+
+        target_key = key if key is not None else self.active_loop_key
+        if target_key is not None and target_key in self.loop_bindings:
+            return _extract_from_data(self.loop_bindings[target_key])
+
+        return []
+
     def _focus_app(self):
         """
         Forcer la fenêtre de l'application à prendre le focus / remonter devant.
@@ -604,7 +646,14 @@ class EventHandler:
         if getattr(self.liste, "random_play", False):
             if not hasattr(self, "_next_random_index") or self._next_random_index == cur_idx:
                 import random
-                if total > 1:
+                if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+                    loop_pool = self._get_loop_indices()
+                    if loop_pool:
+                        candidates = [i for i in loop_pool if i != cur_idx]
+                        self._next_random_index = random.choice(candidates) if candidates else loop_pool[0]
+                    else:
+                        self._next_random_index = cur_idx
+                elif total > 1:
                     candidates = [i for i in range(total) if i != cur_idx]
                     self._next_random_index = random.choice(candidates)
                 else:
@@ -699,7 +748,18 @@ class EventHandler:
         # Si une boucle est active, navigation manuelle reste dans la boucle
         if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
             cur = int(self.liste.current_index)
-            self.liste.current_index = self._loop_manual_next_prev(cur, +1)
+            if getattr(self.liste, "random_play", False):
+                if hasattr(self, "_next_random_index") and self._next_random_index is not None:
+                    self.liste.current_index = self._next_random_index
+                    self._next_random_index = None
+                else:
+                    pool = self._get_loop_indices()
+                    if pool:
+                        import random
+                        candidates = [i for i in pool if i != cur]
+                        self.liste.current_index = random.choice(candidates) if candidates else pool[0]
+            else:
+                self.liste.current_index = self._loop_manual_next_prev(cur, +1)
         elif getattr(self.liste, "random_play", False) and hasattr(self, "_next_random_index") and self._next_random_index is not None:
             self.liste.current_index = self._next_random_index
             self._next_random_index = None
@@ -718,7 +778,15 @@ class EventHandler:
         # ✅ Si une boucle est active, navigation manuelle reste dans la boucle
         if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
             cur = int(self.liste.current_index)
-            self.liste.current_index = self._loop_manual_next_prev(cur, -1)
+            if getattr(self.liste, "random_play", False):
+                prev_idx = getattr(self.liste, "previous_index", -1)
+                pool = self._get_loop_indices()
+                if prev_idx != cur and prev_idx in pool:
+                    self.liste.current_index = prev_idx
+                else:
+                    self.liste.current_index = self._loop_manual_next_prev(cur, -1)
+            else:
+                self.liste.current_index = self._loop_manual_next_prev(cur, -1)
         else:
             self.liste.current_index = self.liste.get_previous_index()
 
@@ -839,69 +907,82 @@ class EventHandler:
 
         # --- PRIORITÉ: boucle 1..9 active ---
         if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
-            data = self.loop_bindings[self.active_loop_key]
-            start = max(0, min(int(data["start"]), n - 1))
-            end   = max(0, min(int(data["end"]),   n - 1))
-            if start > end:
-                # si l'utilisateur a enregistré en “wrap”, on normalise en créant un intervalle linéaire
-                # en considérant que la progression logique passe par la fin → début
-                # Ici on projette cur dans [start..n-1] U [0..end] mais on garde la logique suivante
-                # en bornant sur [min, max] pour le ping-pong local.
-                # On choisit d’inverser si besoin : cur hors [min,max] => ramène-le dedans.
-                lo, hi = 0, n - 1
-                # on ramène cur dans l’enveloppe en gardant le sens
-                if cur < 0: cur = 0
-                if cur > hi: cur = hi
-                # pour le ping-pong, on travaille sur l’intervalle “virtuel” couvrant tout
-                # mais on va utiliser l’algo wrap pour le non ping-pong
+            if getattr(self.liste, "random_play", False):
+                pool = self._get_loop_indices()
+                if pool:
+                    if hasattr(self, "_next_random_index") and self._next_random_index in pool:
+                        nxt = self._next_random_index
+                        self._next_random_index = None
+                    else:
+                        import random
+                        candidates = [i for i in pool if i != cur]
+                        nxt = random.choice(candidates) if candidates else pool[0]
+                else:
+                    nxt = cur
             else:
-                lo, hi = start, end
+                data = self.loop_bindings[self.active_loop_key]
+                start = max(0, min(int(data["start"]), n - 1))
+                end   = max(0, min(int(data["end"]),   n - 1))
+                if start > end:
+                    # si l'utilisateur a enregistré en “wrap”, on normalise en créant un intervalle linéaire
+                    # en considérant que la progression logique passe par la fin → début
+                    # Ici on projette cur dans [start..n-1] U [0..end] mais on garde la logique suivante
+                    # en bornant sur [min, max] pour le ping-pong local.
+                    # On choisit d’inverser si besoin : cur hors [min,max] => ramène-le dedans.
+                    lo, hi = 0, n - 1
+                    # on ramène cur dans l’enveloppe en gardant le sens
+                    if cur < 0: cur = 0
+                    if cur > hi: cur = hi
+                    # pour le ping-pong, on travaille sur l’intervalle “virtuel” couvrant tout
+                    # mais on va utiliser l’algo wrap pour le non ping-pong
+                else:
+                    lo, hi = start, end
 
-            if self.ping_pong_active and (end != start):
-                # --- Ping-pong DANS [start..end] ---
-                # Bascule du flag reverse_play aux bornes
-                if not getattr(self.liste, "reverse_play", False) and cur >= hi:
-                    self.liste.reverse_play = True
-                elif getattr(self.liste, "reverse_play", False) and cur <= lo:
-                    self.liste.reverse_play = False
+                if self.ping_pong_active and (end != start):
+                    # --- Ping-pong DANS [start..end] ---
+                    # Bascule du flag reverse_play aux bornes
+                    if not getattr(self.liste, "reverse_play", False) and cur >= hi:
+                        self.liste.reverse_play = True
+                    elif getattr(self.liste, "reverse_play", False) and cur <= lo:
+                        self.liste.reverse_play = False
 
-                step = -1 if getattr(self.liste, "reverse_play", False) else 1
-                nxt = cur + step
-                # bornage dur à l’intérieur du segment
-                if nxt < lo:
-                    nxt = lo
-                elif nxt > hi:
-                    nxt = hi
-            else:
-                # --- Comportement boucle “wrap” (non ping-pong) ---
-                if getattr(self.liste, "reverse_play", False):
-                    nxt = cur - 1
-                    if nxt < start:
-                        if self.all_loops_active:
-                            next_k = self._get_next_loop_key(self.active_loop_key)
-                            if next_k != self.active_loop_key:
-                                self._activate_loop(next_k, jump_to_start=False, auto_play=False)
-                                # Après activation, on recalcule nxt pour la nouvelle boucle
-                                data = self.loop_bindings[self.active_loop_key]
-                                nxt = int(data["end"])
+                    step = -1 if getattr(self.liste, "reverse_play", False) else 1
+                    nxt = cur + step
+                    # bornage dur à l’intérieur du segment
+                    if nxt < lo:
+                        nxt = lo
+                    elif nxt > hi:
+                        nxt = hi
+                else:
+                    # --- Comportement boucle “wrap” (non ping-pong) ---
+                    if getattr(self.liste, "reverse_play", False):
+                        nxt = cur - 1
+                        if nxt < start:
+                            if self.all_loops_active:
+                                next_k = self._get_next_loop_key(self.active_loop_key)
+                                if next_k != self.active_loop_key:
+                                    self._activate_loop(next_k, jump_to_start=False, auto_play=False)
+                                    # Après activation, on recalcule nxt pour la nouvelle boucle
+                                    data = self.loop_bindings[self.active_loop_key]
+                                    nxt = int(data["end"])
+                                else:
+                                    nxt = end
                             else:
                                 nxt = end
-                        else:
-                            nxt = end
-                else:
-                    nxt = cur + 1
-                    if nxt > end:
-                        if self.all_loops_active:
-                            next_k = self._get_next_loop_key(self.active_loop_key)
-                            if next_k != self.active_loop_key:
-                                self._activate_loop(next_k, jump_to_start=True, auto_play=False)
-                                # Après activation, nxt est déjà géré par charger_image_courante dans _activate_loop
-                                # mais pour la cohérence du timer, on retourne le nouvel index
-                                nxt = self.liste.current_index
+                    else:
+                        nxt = cur + 1
+                        if nxt > end:
+                            if self.all_loops_active:
+                                next_k = self._get_next_loop_key(self.active_loop_key)
+                                if next_k != self.active_loop_key:
+                                    self._activate_loop(next_k, jump_to_start=True, auto_play=False)
+                                    # Après activation, nxt est déjà géré par charger_image_courante dans _activate_loop
+                                    # mais pour la cohérence du timer, on retourne le nouvel index
+                                    nxt = self.liste.current_index
+                                else:
+                                    nxt = start
                             else:
                                 nxt = start
-                        else:
-                            nxt = start
 
         # --- PRIORITÉ: boucle infinie vidéo active (Touche 0) sur la vidéo courante ---
         elif self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "loop_entire_video", False):
