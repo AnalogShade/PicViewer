@@ -113,5 +113,9 @@ class PicDj(TkinterDnD.Tk):
     
 
 if __name__ == "__main__":
+    from license_checker import verify_license_or_login
+    if not verify_license_or_login():
+        sys.exit(0)
+
     app = PicDj()
     app.mainloop()
