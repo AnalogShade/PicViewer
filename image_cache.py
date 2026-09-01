@@ -9,7 +9,7 @@ class ImageCache:
     - Clé: pathlib.Path (ou str)
     - Valeur: PIL.Image (RGBA)
     """
-    def __init__(self, max_items=800):
+    def __init__(self, max_items=50):
         self.max_items = max_items
         self._lock = threading.Lock()
         self._store = OrderedDict()

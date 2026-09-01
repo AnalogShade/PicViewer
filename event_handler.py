@@ -626,6 +626,37 @@ class EventHandler:
             pass
 
 
+    def _ensure_random_lookahead(self, count=4):
+        """Maintient une file d'index aléatoires d'avance pour préchauffer les prochains médias en mode R."""
+        if not hasattr(self, "_random_lookahead") or self._random_lookahead is None:
+            self._random_lookahead = []
+        
+        if not self.liste.image_list:
+            self._random_lookahead.clear()
+            return
+
+        import random
+        total = len(self.liste.image_list)
+        cur_idx = self.liste.current_index
+
+        if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
+            pool = self._get_loop_indices()
+            if not pool:
+                pool = [cur_idx]
+            while len(self._random_lookahead) < count:
+                last_val = self._random_lookahead[-1] if self._random_lookahead else cur_idx
+                candidates = [i for i in pool if i != cur_idx and i != last_val]
+                nxt = random.choice(candidates) if candidates else pool[0]
+                self._random_lookahead.append(nxt)
+        elif total > 1:
+            while len(self._random_lookahead) < count:
+                last_val = self._random_lookahead[-1] if self._random_lookahead else cur_idx
+                candidates = [i for i in range(total) if i != cur_idx and i != last_val]
+                nxt = random.choice(candidates) if candidates else (cur_idx + 1) % total
+                self._random_lookahead.append(nxt)
+        else:
+            self._random_lookahead = [0] * count
+
     def obtenir_chemins_fenetre_active(self):
         """
         Calcule les chemins du média précédent et du média suivant pour le MediaCacheManager.
@@ -644,21 +675,9 @@ class EventHandler:
         prev_path = self.liste.image_list[prev_idx] if 0 <= prev_idx < total else None
 
         if getattr(self.liste, "random_play", False):
-            if not hasattr(self, "_next_random_index") or self._next_random_index == cur_idx:
-                import random
-                if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
-                    loop_pool = self._get_loop_indices()
-                    if loop_pool:
-                        candidates = [i for i in loop_pool if i != cur_idx]
-                        self._next_random_index = random.choice(candidates) if candidates else loop_pool[0]
-                    else:
-                        self._next_random_index = cur_idx
-                elif total > 1:
-                    candidates = [i for i in range(total) if i != cur_idx]
-                    self._next_random_index = random.choice(candidates)
-                else:
-                    self._next_random_index = 0
-            next_idx = self._next_random_index
+            self._ensure_random_lookahead(4)
+            next_idx = self._random_lookahead[0] if self._random_lookahead else (cur_idx + 1) % total
+            self._next_random_index = next_idx
         else:
             next_idx = (cur_idx + 1) % total
 
@@ -670,7 +689,7 @@ class EventHandler:
         Calcule une liste ordonnée de chemins à précharger (avant et arrière)
         en prenant en compte :
         - Le mode sous-liste (tous les éléments de la sous-liste sont inclus)
-        - Le mode aléatoire (R)
+        - Le mode aléatoire (R) via la file de prédiction
         - Le sens de lecture inversé (Shift / Ping-Pong)
         - La lecture normale séquentielle
         """
@@ -694,12 +713,20 @@ class EventHandler:
         # Média courant
         paths.append(self.liste.image_list[cur_idx])
 
-        # Médias suivants dans la direction de lecture
-        for step in range(1, lookahead + 1):
-            idx = (cur_idx + step * direction) % total
-            p = self.liste.image_list[idx]
-            if p not in paths:
-                paths.append(p)
+        if getattr(self.liste, "random_play", False):
+            self._ensure_random_lookahead(lookahead)
+            for idx in self._random_lookahead[:lookahead]:
+                if 0 <= idx < total:
+                    p = self.liste.image_list[idx]
+                    if p not in paths:
+                        paths.append(p)
+        else:
+            # Médias suivants dans la direction de lecture
+            for step in range(1, lookahead + 1):
+                idx = (cur_idx + step * direction) % total
+                p = self.liste.image_list[idx]
+                if p not in paths:
+                    paths.append(p)
 
         # Médias précédents (dans la direction opposée)
         for step in range(1, lookbehind + 1):
@@ -731,8 +758,9 @@ class EventHandler:
         # Si la boucle infinie vidéo (Touche 0) est active, répéter la vidéo sans changer de média
         if self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "loop_entire_video", False):
             try:
-                self.vh.seek(0.0)
-                self.vh.start_playback()
+                self.vh.player.set_position(0.0)
+                if not getattr(self.vh, "is_playing", False):
+                    self.vh.start_playback()
             except Exception:
                 pass
             return
@@ -749,7 +777,10 @@ class EventHandler:
         if self.active_loop_key is not None and self.active_loop_key in self.loop_bindings:
             cur = int(self.liste.current_index)
             if getattr(self.liste, "random_play", False):
-                if hasattr(self, "_next_random_index") and self._next_random_index is not None:
+                self._ensure_random_lookahead()
+                if self._random_lookahead:
+                    self.liste.current_index = self._random_lookahead.pop(0)
+                elif hasattr(self, "_next_random_index") and self._next_random_index is not None:
                     self.liste.current_index = self._next_random_index
                     self._next_random_index = None
                 else:
@@ -758,11 +789,19 @@ class EventHandler:
                         import random
                         candidates = [i for i in pool if i != cur]
                         self.liste.current_index = random.choice(candidates) if candidates else pool[0]
+                self._ensure_random_lookahead()
             else:
                 self.liste.current_index = self._loop_manual_next_prev(cur, +1)
-        elif getattr(self.liste, "random_play", False) and hasattr(self, "_next_random_index") and self._next_random_index is not None:
-            self.liste.current_index = self._next_random_index
-            self._next_random_index = None
+        elif getattr(self.liste, "random_play", False):
+            self._ensure_random_lookahead()
+            if self._random_lookahead:
+                self.liste.current_index = self._random_lookahead.pop(0)
+            elif hasattr(self, "_next_random_index") and self._next_random_index is not None:
+                self.liste.current_index = self._next_random_index
+                self._next_random_index = None
+            else:
+                self.liste.current_index = self.liste.get_next_index()
+            self._ensure_random_lookahead()
         else:
             self.liste.current_index = self.liste.get_next_index()
 
@@ -990,7 +1029,7 @@ class EventHandler:
             self.liste.previous_index = cur
             self.liste.current_index = cur
             try:
-                self.vh.seek(0.0)
+                self.vh.player.set_position(0.0)
                 if not getattr(self.vh, "is_playing", False):
                     self.vh.start_playback()
             except Exception:
@@ -1003,7 +1042,7 @@ class EventHandler:
             return
 
         else:
-            # --- Pas de boucle 1..9 : ton comportement existant ---
+            # --- Pas de boucle 1..9 : comportement séquentiel / aléatoire ---
             if self.ping_pong_active:
                 # Rebond aux bornes de la liste complète (pas de modulo)
                 if not getattr(self.liste, "reverse_play", False) and cur >= n - 1 and n > 1:
@@ -1017,6 +1056,16 @@ class EventHandler:
                     nxt = 0
                 elif nxt >= n:
                     nxt = n - 1
+            elif getattr(self.liste, "random_play", False):
+                self._ensure_random_lookahead()
+                if self._random_lookahead:
+                    nxt = self._random_lookahead.pop(0)
+                elif hasattr(self, "_next_random_index") and self._next_random_index is not None:
+                    nxt = self._next_random_index
+                    self._next_random_index = None
+                else:
+                    nxt = self.liste.get_next_index()
+                self._ensure_random_lookahead()
             else:
                 # Séquentiel normal
                 if getattr(self.liste, "reverse_play", False):
@@ -1045,6 +1094,7 @@ class EventHandler:
             self.audio_sync_multiplier = ratios[idx]
             if getattr(self, "last_audio_bpm", 0) > 0 and getattr(self, "last_audio_base_interval", 0) > 0:
                 self._on_audio_bpm_update(self.last_audio_bpm, self.last_audio_base_interval)
+                self._reset_play_timer()
             else:
                 eff = max(10, int(self.liste.diaporama_intervalle / 2))
                 self.liste.diaporama_intervalle = eff
@@ -1089,6 +1139,7 @@ class EventHandler:
             self.audio_sync_multiplier = ratios[idx]
             if getattr(self, "last_audio_bpm", 0) > 0 and getattr(self, "last_audio_base_interval", 0) > 0:
                 self._on_audio_bpm_update(self.last_audio_bpm, self.last_audio_base_interval)
+                self._reset_play_timer()
             else:
                 eff = max(10, int(self.liste.diaporama_intervalle * 2))
                 self.liste.diaporama_intervalle = eff
@@ -1726,9 +1777,10 @@ class EventHandler:
                 r_str = self._format_audio_sync_ratio(ratio)
                 self.root.title(f"PicDj — 🎵 Sync Audio : {bpm:.1f} BPM{r_str} ({effective_interval_ms} ms/img)")
                 
-                # Réinitialiser le timer si le diaporama tourne
-                if getattr(self.liste, "play_mode", False):
-                    self._reset_play_timer()
+                # Si la lecture est active et qu'aucun timer n'est en cours, démarrer la transition sans interrompre le compte à rebours existant
+                if getattr(self.liste, "play_mode", False) and getattr(self, "play_after_id", None) is None:
+                    if not self.liste.is_current_video() or self.audio_sync_active:
+                        self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
             except Exception as e:
                 print(f"[EventHandler] Erreur mise à jour BPM UI: {e}")
 

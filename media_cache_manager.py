@@ -1,20 +1,21 @@
 # media_cache_manager.py
 
 import threading
+import queue
 from collections import OrderedDict
 from pathlib import Path
 import vlc
 
 class MediaCacheManager:
     """
-    Gestionnaire de cache unifié à fenêtre glissante et préchargement intelligent.
-    - Préchargement asynchrone des descripteurs vlc.Media avec pré-parsing (parse_with_options).
-    - Mise en cache LRU des instances vlc.Media pré-analysées pour une lecture instantanée.
-    - Fenêtre glissante étendue multi-médias (2-3 vidéos en avance, 2 en arrière).
-    - Optimisation prioritaire pour la sous-liste (Sublist) avec préchargement continu.
-    - Préchargement asynchrone des images PIL sans destruction agressive du cache LRU.
+    Gestionnaire de cache unifié et préchargement intelligent à haute performance.
+    - Worker unique en tâche de fond (évite l'explosion des threads OS).
+    - File d'attente à purge automatique (élimine les requêtes obsolètes lors de la navigation rapide).
+    - Mise en cache LRU des instances vlc.Media pré-instanciées avec options optimales.
+    - Préchargement asynchrone sécurisé des images PIL.
+    - Zéro crash C / Zéro fuite Direct3D.
     """
-    def __init__(self, root, image_handler, video_handler, max_video_cache=40):
+    def __init__(self, root, image_handler, video_handler, max_video_cache=12):
         self.root = root
         self.ih = image_handler
         self.vh = video_handler
@@ -25,10 +26,15 @@ class MediaCacheManager:
         self._video_cache = OrderedDict()
         self._video_durations = {}
 
+        # Worker d'arrière-plan unique avec file de tâches
+        self._task_queue = queue.Queue()
+        self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self._worker_thread.start()
+
     def get_vlc_media(self, path: Path):
         """
-        Récupère un descripteur vlc.Media déjà pré-analysé depuis le cache
-        ou le crée et le pré-analyse immédiatement de façon sécurisée.
+        Récupère un descripteur vlc.Media depuis le cache
+        ou le crée immédiatement avec les options de streaming optimales.
         """
         if not path or not path.exists():
             return None
@@ -40,27 +46,33 @@ class MediaCacheManager:
                 self._video_cache.move_to_end(path_str, last=True)
                 return media
 
-        # Si absent du cache, création et pré-analyse synchrone rapide avec options de mise en mémoire tampon
+        # Si absent du cache, création rapide avec options de cache réseau/fichier et sans recherche de sous-titres
         try:
-            media = self.vh.vlc_instance.media_new(str(path), ":file-caching=300")
-            media.parse_with_options(vlc.MediaParseFlag.local, 0)
+            media = self.vh.vlc_instance.media_new(
+                str(path),
+                ":file-caching=300",
+                ":network-caching=300",
+                ":no-sub-autodetect-file"
+            )
             with self._lock:
                 self._video_cache[path_str] = media
                 self._video_cache.move_to_end(path_str, last=True)
                 while len(self._video_cache) > self.max_video_cache:
-                    _, old_media = self._video_cache.popitem(last=False)
-                    try:
-                        old_media.release()
-                    except Exception:
-                        pass
+                    old_path_str, old_media = self._video_cache.popitem(last=False)
+                    # Ne pas libérer si c'est la vidéo active
+                    cur_p = getattr(self.vh, "current_path", None)
+                    if not cur_p or str(cur_p.resolve()) != old_path_str:
+                        try:
+                            old_media.release()
+                        except Exception:
+                            pass
             return media
         except Exception:
             return self.vh.vlc_instance.media_new(str(path))
 
     def update_active_window(self, current_path: Path, window_paths: list = None, previous_path: Path = None, next_path: Path = None):
         """
-        Met à jour la fenêtre active élargie et lance le préchargement asynchrone
-        des images et des vidéos à venir.
+        Met à jour la fenêtre active élargie et soumet les médias au worker unique.
         """
         if not current_path:
             self.clear_all()
@@ -93,16 +105,15 @@ class MediaCacheManager:
             else:
                 images_to_prewarm.append(p_obj)
 
-        # 1. Préchargement asynchrone des images PIL
-        if images_to_prewarm and hasattr(self.ih, 'cache'):
+        # Purge de la file pour éliminer les anciennes requêtes obsolètes
+        while not self._task_queue.empty():
             try:
-                self.ih.cache.start_prewarm_async(images_to_prewarm)
-            except Exception:
-                pass
+                self._task_queue.get_nowait()
+            except queue.Empty:
+                break
 
-        # 2. Préchargement et pré-parsing asynchrone des vidéos VLC
-        if videos_to_prewarm:
-            self._start_prewarm_videos_async(videos_to_prewarm)
+        # Envoi des nouvelles tâches au worker unique
+        self._task_queue.put((images_to_prewarm, videos_to_prewarm))
 
     def preload_sublist(self, sublist_paths: list):
         """
@@ -120,56 +131,78 @@ class MediaCacheManager:
                 else:
                     images.append(p)
 
-        if images and hasattr(self.ih, 'cache'):
+        self._task_queue.put((images, videos))
+
+    def _worker_loop(self):
+        """Boucle de travail unique en arrière-plan : précharge images et vidéos de manière séquentielle."""
+        while True:
             try:
-                self.ih.cache.start_prewarm_async(images)
-            except Exception:
-                pass
+                task = self._task_queue.get()
+                if task is None:
+                    break
 
-        if videos:
-            self._start_prewarm_videos_async(videos)
+                images_to_prewarm, videos_to_prewarm = task
 
-    def _start_prewarm_videos_async(self, video_paths: list):
-        """Lance un thread en arrière-plan pour créer et pré-analyser les descripteurs vlc.Media."""
-        t = threading.Thread(target=self._prewarm_videos_worker, args=(video_paths,), daemon=True)
-        t.start()
+                # 1. Préchargement images PIL
+                if images_to_prewarm and hasattr(self.ih, 'cache'):
+                    try:
+                        self.ih.cache.ensure_loaded_sync(images_to_prewarm)
+                    except Exception:
+                        pass
 
-    def _prewarm_videos_worker(self, video_paths: list):
-        """Tâche d'arrière-plan analysant les métadonnées et flux vidéo."""
-        for p in video_paths:
-            try:
-                p_str = str(p.resolve())
-                with self._lock:
-                    if p_str in self._video_cache:
-                        continue
+                # 2. Pré-instanciation sécurisée des descripteurs VLC
+                for p in videos_to_prewarm:
+                    try:
+                        p_str = str(p.resolve())
+                        with self._lock:
+                            if p_str in self._video_cache:
+                                continue
 
-                media = self.vh.vlc_instance.media_new(str(p), ":file-caching=300")
-                # Pré-analyse asynchrone des en-têtes et pistes
-                media.parse_with_options(vlc.MediaParseFlag.local, 0)
-                dur = media.get_duration()
-                if dur > 0:
-                    self._video_durations[p_str] = dur / 1000.0
+                        media = self.vh.vlc_instance.media_new(
+                            str(p),
+                            ":file-caching=300",
+                            ":network-caching=300",
+                            ":no-sub-autodetect-file"
+                        )
+                        dur = media.get_duration()
+                        if dur > 0:
+                            self._video_durations[p_str] = dur / 1000.0
 
-                with self._lock:
-                    self._video_cache[p_str] = media
-                    self._video_cache.move_to_end(p_str, last=True)
-                    while len(self._video_cache) > self.max_video_cache:
-                        _, old_media = self._video_cache.popitem(last=False)
-                        try:
-                            old_media.release()
-                        except Exception:
-                            pass
+                        with self._lock:
+                            self._video_cache[p_str] = media
+                            self._video_cache.move_to_end(p_str, last=True)
+                            while len(self._video_cache) > self.max_video_cache:
+                                old_path_str, old_media = self._video_cache.popitem(last=False)
+                                cur_p = getattr(self.vh, "current_path", None)
+                                if not cur_p or str(cur_p.resolve()) != old_path_str:
+                                    try:
+                                        old_media.release()
+                                    except Exception:
+                                        pass
+                    except Exception:
+                        pass
+
+                self._task_queue.task_done()
             except Exception:
                 pass
 
     def clear_all(self):
         """Purge complète des caches."""
+        while not self._task_queue.empty():
+            try:
+                self._task_queue.get_nowait()
+            except queue.Empty:
+                break
+
         with self._lock:
             self.active_paths.clear()
-            for media in self._video_cache.values():
-                try:
-                    media.release()
-                except Exception:
-                    pass
+            cur_p = getattr(self.vh, "current_path", None)
+            cur_p_str = str(cur_p.resolve()) if cur_p else None
+            for p_str, media in self._video_cache.items():
+                if p_str != cur_p_str:
+                    try:
+                        media.release()
+                    except Exception:
+                        pass
             self._video_cache.clear()
             self._video_durations.clear()

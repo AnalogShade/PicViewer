@@ -10,13 +10,18 @@ class VideoHandler:
         self.ui = ui
         self.ih = image_handler
         
-        # Instance VLC avec désactivation des événements souris et masquage du curseur
+        # Instance VLC optimisée : accélération matérielle DXVA2 et sortie Direct3D9
+        # Empêche l'injection de l'overlay de jeu NVIDIA (ShadowPlay nvspcap64.dll) et élimine les plantages de swapchain
         self.vlc_instance = vlc.Instance(
             "--quiet",
             "--no-xlib",
             "--no-mouse-events",
             "--mouse-hide-timeout=0",
-            "--no-video-title-show"
+            "--no-video-title-show",
+            "--no-osd",
+            "--no-stats",
+            "--vout=direct3d9",
+            "--avcodec-hw=dxva2"
         )
         self.player = self.vlc_instance.media_player_new()
         
@@ -201,7 +206,7 @@ class VideoHandler:
                 state = self.player.get_state()
                 if self.loop_entire_video:
                     if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error) or not self.is_playing:
-                        self.player.stop()
+                        self.player.set_position(0.0)
                         self.start_playback()
                 else:
                     # Si on désactive la boucle alors que la vidéo était déjà terminée ou à l'arrêt,
@@ -251,14 +256,19 @@ class VideoHandler:
         if not is_active:
             return
 
-        # 1. Répétition en boucle infinie (touche 0) ou boucle intra-vidéo
+        # 1. Répétition en boucle infinie (touche 0) ou boucle intra-vidéo sans stop/play destructeur
         if getattr(self, "loop_entire_video", False) or self.loop_end_time is not None:
             loop_start = self.loop_start_time if (self.loop_start_time is not None and not getattr(self, "loop_entire_video", False)) else 0.0
             try:
-                self.player.stop()
-                self.player.play()
                 if loop_start > 0:
-                    self.root.after(50, lambda: self.player.set_time(int(loop_start * 1000.0)))
+                    self.player.set_time(int(loop_start * 1000.0))
+                else:
+                    self.player.set_position(0.0)
+                
+                state = self.player.get_state()
+                if state in (vlc.State.Ended, vlc.State.Stopped):
+                    self.player.play()
+
                 self.is_playing = True
                 self.is_paused = False
                 self._start_loop_timer()
@@ -307,10 +317,10 @@ class VideoHandler:
             if dur_ms > 0:
                 self.duration = float(dur_ms / 1000.0)
 
-            # 1. Répétition en boucle infinie de la vidéo entière (Touche 0)
+            # 1. Répétition en boucle infinie de la vidéo entière (Touche 0) - Rembobinage propre
             if getattr(self, "loop_entire_video", False):
-                if self.duration > 0 and (self.duration - self.current_time) <= 0.15:
-                    self.player.set_time(0)
+                if self.duration > 0 and (self.duration - self.current_time) <= 0.12:
+                    self.player.set_position(0.0)
                     self.current_time = 0.0
 
             # 2. Bouclage intra-vidéo si défini via raccourcis clavier

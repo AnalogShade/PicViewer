@@ -11,8 +11,8 @@ class ImageHandler:
     def __init__(self):
         self.original = None
         self.tk = None
-        # 👇 instancie le cache (ajuste la taille selon ta RAM)
-        self.cache = ImageCache(max_items=800)
+        # Instancie le cache LRU calibré haute performance
+        self.cache = ImageCache(max_items=50)
 
     def charger(self, path):
         """
