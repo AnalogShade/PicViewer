@@ -765,6 +765,16 @@ class EventHandler:
                 pass
             return
 
+        # 🎵 Si la Synchronisation Audio (T) est active : la vidéo ne doit PAS changer
+        # avant le battement de tempo ! Elle boucle sur elle-même en attendant le beat.
+        if getattr(self, "audio_sync_active", False) and getattr(self, "play_after_id", None) is not None:
+            try:
+                self.vh.player.stop()
+                self.vh.player.play()
+            except Exception:
+                pass
+            return
+
         # Passer au média suivant (séquentiel ou aléatoire selon random_play)
         self.afficher_image_suivante()
 
@@ -1025,8 +1035,23 @@ class EventHandler:
 
         # --- PRIORITÉ: boucle infinie vidéo active (Touche 0) sur la vidéo courante ---
         elif self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "loop_entire_video", False):
-            # La vidéo boucle nativement en matériel. Ne pas envoyer de set_position(0.0) perturbateur par timer.
-            return
+            if getattr(self, "audio_sync_active", False):
+                self.liste.previous_index = cur
+                self.liste.current_index = cur
+                try:
+                    self.vh.seek(0.0)
+                    if not getattr(self.vh, "is_playing", False):
+                        self.vh.start_playback()
+                except Exception:
+                    pass
+                try:
+                    self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
+                except Exception:
+                    self.play_after_id = None
+                return
+            else:
+                # Hors Sync Audio, la vidéo boucle nativement en matériel
+                return
 
         else:
             # --- Pas de boucle 1..9 : comportement séquentiel / aléatoire ---
@@ -1088,6 +1113,8 @@ class EventHandler:
                 self._reset_play_timer()
                 r_str = self._format_audio_sync_ratio(self.audio_sync_multiplier)
                 self.root.title(f"PicDj — 🎵 Sync Audio{r_str} ({eff} ms/img)")
+            if self.liste.is_current_video() and getattr(self, "vh", None):
+                self.vh._update_title(self.vh.current_time)
             return "break"
 
         cur = int(self.liste.diaporama_intervalle or 0)
@@ -1133,6 +1160,8 @@ class EventHandler:
                 self._reset_play_timer()
                 r_str = self._format_audio_sync_ratio(self.audio_sync_multiplier)
                 self.root.title(f"PicDj — 🎵 Sync Audio{r_str} ({eff} ms/img)")
+            if self.liste.is_current_video() and getattr(self, "vh", None):
+                self.vh._update_title(self.vh.current_time)
             return "break"
 
         cur = int(self.liste.diaporama_intervalle or 0)
@@ -1795,6 +1824,9 @@ class EventHandler:
             self.audio_bpm_listener.stop()
             self.root.title("PicDj — ⏹️ Sync Audio Désactivée")
             self._reset_play_timer()
+
+        if self.liste.is_current_video() and getattr(self, "vh", None):
+            self.vh._update_title(self.vh.current_time)
 
     def _format_audio_sync_ratio(self, ratio: float) -> str:
         """Formate le ratio multiplicateur/diviseur de tempo audio de façon lisible."""

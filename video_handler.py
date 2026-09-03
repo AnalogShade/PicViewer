@@ -351,7 +351,19 @@ class VideoHandler:
             e_m, e_s = divmod(int(self.loop_end_time), 60)
             loop_str = f" 🔁 [{s_m:02d}:{s_s:02d} -> {e_m:02d}:{e_s:02d}]"
             
-        base_title = f"PicDj — 🎬 {self.current_path.name} [{cur_min:02d}:{cur_sec:02d} / {tot_min:02d}:{tot_sec:02d}]{loop_str} (Vidéo {audio_status})"
+        sync_str = ""
+        eh = getattr(self.root, "eh", None)
+        if eh and getattr(eh, "audio_sync_active", False):
+            bpm = getattr(eh, "last_audio_bpm", 0.0)
+            ratio = getattr(eh, "audio_sync_multiplier", 1.0)
+            r_str = eh._format_audio_sync_ratio(ratio)
+            itv = getattr(self.root.liste, "diaporama_intervalle", 0)
+            if bpm > 0:
+                sync_str = f" | 🎵 Sync : {bpm:.1f} BPM{r_str} ({itv} ms)"
+            else:
+                sync_str = f" | 🎵 Sync Active{r_str} ({itv} ms)"
+
+        base_title = f"PicDj — 🎬 {self.current_path.name} [{cur_min:02d}:{cur_sec:02d} / {tot_min:02d}:{tot_sec:02d}]{loop_str}{sync_str} (Vidéo {audio_status})"
         self.root.title(base_title)
 
     # --- Contrôles Volume & Mute Vidéo ---
