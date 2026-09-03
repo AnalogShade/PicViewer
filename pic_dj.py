@@ -92,8 +92,6 @@ class PicDj(TkinterDnD.Tk):
         try:
             if self.vh.is_video_file(path):
                 self.vh.charger_video(path)
-                if self.liste.play_mode:
-                    self.vh.start_playback()
                 if not from_slideshow and self.liste.play_mode and hasattr(self, 'eh') and getattr(self.eh, 'audio_sync_active', False):
                     self.eh._reset_play_timer()
             else:

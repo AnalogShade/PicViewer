@@ -1,5 +1,6 @@
 
 import sys
+import threading
 from tkinterdnd2 import DND_FILES
 import time
 import json
@@ -746,7 +747,7 @@ class EventHandler:
     def on_video_ended(self):
         """Appelée automatiquement par VideoHandler lorsqu'une vidéo arrive à sa fin."""
         now = time.time()
-        if hasattr(self, "_last_video_ended_time") and (now - self._last_video_ended_time) < 0.35:
+        if hasattr(self, "_last_video_ended_time") and (now - self._last_video_ended_time) < 0.05:
             return
         self._last_video_ended_time = now
 
@@ -758,9 +759,8 @@ class EventHandler:
         # Si la boucle infinie vidéo (Touche 0) est active, répéter la vidéo sans changer de média
         if self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "loop_entire_video", False):
             try:
-                self.vh.player.set_position(0.0)
-                if not getattr(self.vh, "is_playing", False):
-                    self.vh.start_playback()
+                self.vh.player.stop()
+                self.vh.player.play()
             except Exception:
                 pass
             return
@@ -1025,20 +1025,7 @@ class EventHandler:
 
         # --- PRIORITÉ: boucle infinie vidéo active (Touche 0) sur la vidéo courante ---
         elif self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "loop_entire_video", False):
-            # Répéter la même vidéo depuis le début au rythme du tempo ou du diaporama
-            self.liste.previous_index = cur
-            self.liste.current_index = cur
-            try:
-                self.vh.player.set_position(0.0)
-                if not getattr(self.vh, "is_playing", False):
-                    self.vh.start_playback()
-            except Exception:
-                pass
-            try:
-                if getattr(self.liste, "play_mode", False):
-                    self.play_after_id = self.root.after(self.liste.diaporama_intervalle, self.play_next_image)
-            except Exception:
-                self.play_after_id = None
+            # La vidéo boucle nativement en matériel. Ne pas envoyer de set_position(0.0) perturbateur par timer.
             return
 
         else:
@@ -1415,6 +1402,65 @@ class EventHandler:
 
             self.root.title(f"PicDj — {len(self.liste.image_list)} média(s) au total")
 
+    def _process_dropped_items_async(self, items, is_ctrl_held):
+        """Traite les gros volumes d'éléments glissés-déposés en arrière-plan sans bloquer l'UI."""
+        def clean_one(raw: str) -> Path:
+            s = (raw or "").strip().strip("{}")
+            s = s.replace("file:///", "")
+            return Path(unquote(s))
+
+        music_exts = {".mp3", ".wav", ".ogg", ".flac"}
+        media_exts = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".ogv"}
+        music_paths = []
+        video_paths = []
+        folder_paths = []
+        file_paths = []
+        seen = set()
+        batch_size = 100
+
+        for raw in items:
+            try:
+                p = clean_one(raw)
+                if p.exists():
+                    if p.is_file() and p.suffix.lower() == ".json":
+                        self.root.after(0, lambda f=p: self.load_session(f))
+                        return
+
+                    rp = p.resolve()
+                    if rp not in seen:
+                        seen.add(rp)
+                        if p.is_dir():
+                            folder_paths.append(p)
+                        elif p.is_file():
+                            if p.suffix.lower() in music_exts:
+                                music_paths.append(p)
+                            elif p.suffix.lower() in media_exts:
+                                if p.suffix.lower() in self.video_extractor.video_exts:
+                                    video_paths.append(p)
+                                file_paths.append(p)
+
+                if len(file_paths) >= batch_size:
+                    chunk = list(file_paths)
+                    file_paths.clear()
+                    self.root.after(0, lambda c=chunk: self._add_media_batch(c))
+            except Exception:
+                pass
+
+        if file_paths:
+            chunk = list(file_paths)
+            file_paths.clear()
+            self.root.after(0, lambda c=chunk: self._add_media_batch(c))
+
+        if video_paths and is_ctrl_held:
+            self.root.after(0, lambda v=video_paths[0]: self.video_extractor.handle_drop(v))
+            return
+
+        if music_paths and getattr(self, "music_manager", None):
+            self.root.after(0, lambda m=music_paths: self.music_manager.add_tracks(m, auto_play=False))
+
+        if folder_paths:
+            self._scan_folders_async(folder_paths, media_exts)
+
     def on_drop(self, event):
         self._focus_app()
 
@@ -1422,6 +1468,25 @@ class EventHandler:
             items = list(self.root.tk.splitlist(event.data))
         except Exception:
             items = [event.data]
+
+        is_ctrl_held = False
+        try:
+            state = getattr(event, "state", 0)
+            if isinstance(state, int):
+                is_ctrl_held = bool(state & 4)
+        except Exception:
+            pass
+
+        # Si plus de 50 éléments déposés -> traitement fluide asynchrone sans gel UI
+        if len(items) > 50:
+            self.root.title(f"PicDj — Chargement asynchrone de {len(items)} éléments...")
+            thread = threading.Thread(
+                target=self._process_dropped_items_async,
+                args=(items, is_ctrl_held),
+                daemon=True
+            )
+            thread.start()
+            return
 
         def clean_one(raw: str) -> Path:
             s = (raw or "").strip().strip("{}")
@@ -1435,14 +1500,6 @@ class EventHandler:
         folder_paths = []
         file_paths = []
         seen = set()
-
-        is_ctrl_held = False
-        try:
-            state = getattr(event, "state", 0)
-            if isinstance(state, int):
-                is_ctrl_held = bool(state & 4)
-        except Exception:
-            pass
 
         # --- Filtrer les types de fichiers et dossiers ---
         json_file = None

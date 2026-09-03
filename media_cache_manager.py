@@ -31,41 +31,51 @@ class MediaCacheManager:
         self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker_thread.start()
 
-    def get_vlc_media(self, path: Path):
+    def get_vlc_media(self, path: Path, loop: bool = False, start_time: float = None, stop_time: float = None):
         """
         Récupère un descripteur vlc.Media depuis le cache
-        ou le crée immédiatement avec les options de streaming optimales.
+        ou le crée immédiatement avec les options de streaming optimales (et de boucle native si demandée).
         """
         if not path or not path.exists():
             return None
 
         path_str = str(path.resolve())
-        with self._lock:
-            if path_str in self._video_cache:
-                media = self._video_cache[path_str]
-                self._video_cache.move_to_end(path_str, last=True)
-                return media
+        is_custom_options = loop or (start_time is not None) or (stop_time is not None)
 
-        # Si absent du cache, création rapide avec options de cache réseau/fichier et sans recherche de sous-titres
-        try:
-            media = self.vh.vlc_instance.media_new(
-                str(path),
-                ":file-caching=300",
-                ":network-caching=300",
-                ":no-sub-autodetect-file"
-            )
+        if not is_custom_options:
             with self._lock:
-                self._video_cache[path_str] = media
-                self._video_cache.move_to_end(path_str, last=True)
-                while len(self._video_cache) > self.max_video_cache:
-                    old_path_str, old_media = self._video_cache.popitem(last=False)
-                    # Ne pas libérer si c'est la vidéo active
-                    cur_p = getattr(self.vh, "current_path", None)
-                    if not cur_p or str(cur_p.resolve()) != old_path_str:
-                        try:
-                            old_media.release()
-                        except Exception:
-                            pass
+                if path_str in self._video_cache:
+                    media = self._video_cache[path_str]
+                    self._video_cache.move_to_end(path_str, last=True)
+                    return media
+
+        opts = [
+            ":file-caching=300",
+            ":network-caching=300",
+            ":no-sub-autodetect-file"
+        ]
+        if loop:
+            opts.append(":input-repeat=65535")
+        if start_time is not None and start_time >= 0:
+            opts.append(f":start-time={start_time:.3f}")
+        if stop_time is not None and stop_time > 0:
+            opts.append(f":stop-time={stop_time:.3f}")
+
+        try:
+            media = self.vh.vlc_instance.media_new(str(path), *opts)
+            if not is_custom_options:
+                with self._lock:
+                    self._video_cache[path_str] = media
+                    self._video_cache.move_to_end(path_str, last=True)
+                    while len(self._video_cache) > self.max_video_cache:
+                        old_path_str, old_media = self._video_cache.popitem(last=False)
+                        cur_p = getattr(self.vh, "current_path", None)
+                        is_active = (old_path_str in self.active_paths) or (cur_p and str(cur_p.resolve()) == old_path_str)
+                        if not is_active:
+                            try:
+                                old_media.release()
+                            except Exception:
+                                pass
             return media
         except Exception:
             return self.vh.vlc_instance.media_new(str(path))
@@ -174,7 +184,8 @@ class MediaCacheManager:
                             while len(self._video_cache) > self.max_video_cache:
                                 old_path_str, old_media = self._video_cache.popitem(last=False)
                                 cur_p = getattr(self.vh, "current_path", None)
-                                if not cur_p or str(cur_p.resolve()) != old_path_str:
+                                is_active = (old_path_str in self.active_paths) or (cur_p and str(cur_p.resolve()) == old_path_str)
+                                if not is_active:
                                     try:
                                         old_media.release()
                                     except Exception:
