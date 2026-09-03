@@ -126,8 +126,12 @@ class EventHandler:
         self.root.bind("<KeyRelease-Shift_R>", self.toggle_reverse_flag)
 
         # --- Ping-Pong (touche Slash du pavé numérique + fallback) ---
-        self.root.bind("<KP_Divide>", self.toggle_ping_pong)  # cas standard
-        self.root.bind("/", self.toggle_ping_pong)            # au cas où le keypad renvoie "/"
+        self.root.bind("<KP_Divide>", self.toggle_ping_pong)  # cas standard pavé num
+        self.root.bind("<slash>", self.toggle_ping_pong)
+        self.root.bind("/", self.toggle_ping_pong)
+        self.ui.canvas.bind("<KP_Divide>", self.toggle_ping_pong)
+        self.ui.canvas.bind("<slash>", self.toggle_ping_pong)
+        self.ui.canvas.bind("/", self.toggle_ping_pong)
         self.root.bind_all("<KeyPress>", self._global_key_router)  # filet de sécurité
 
         self.root.bind("<Control-s>", self.save_session)
@@ -210,6 +214,21 @@ class EventHandler:
         self.ui.canvas.after(50, self.ui._center_hint)
 
     def toggle_ping_pong(self, event=None):
+        is_vid = self.liste.is_current_video()
+        if is_vid and getattr(self, "vh", None):
+            is_loop = getattr(self.vh, "loop_entire_video", False) or (self.active_loop_key is not None)
+            if not is_loop:
+                self.root.title("PicDj — Activez d'abord la boucle vidéo (Touche 0 ou 1..9)")
+                return "break"
+
+            new_state = not getattr(self.vh, "ping_pong_active", False)
+            self.vh.set_ping_pong(new_state)
+            self.ping_pong_active = new_state
+            
+            state_str = "activé 🔁🏓" if new_state else "désactivé ⏹️"
+            self.root.title(f"PicDj — Ping-pong vidéo {state_str}")
+            return "break"
+
         if not self.ping_pong_active:
             # On active : on sauvegarde le sens actuel
             self._pre_ping_pong_reverse = getattr(self.liste, "reverse_play", False)
@@ -220,6 +239,8 @@ class EventHandler:
                 self._pre_ping_pong_reverse = None
 
         self.ping_pong_active = not self.ping_pong_active
+        if getattr(self, "vh", None):
+            self.vh.set_ping_pong(self.ping_pong_active)
         
         # Titre dynamique pour refléter l'état
         if self.ping_pong_active:
@@ -413,7 +434,7 @@ class EventHandler:
                 return self.ralentir(event)
 
             # --- Slash du pavé numérique ---
-            if ks in ("KP_Divide", "KP_Slash", "slash") or ch == "/" or kc in (111, 106):
+            if ks in ("KP_Divide", "KP_Slash", "slash", "division") or ch == "/" or kc in (111, 106, 191):
                 return self.toggle_ping_pong(event)
 
             # --- Sortie boucle via '.' du pavé numérique ---
@@ -461,6 +482,10 @@ class EventHandler:
     def toggle_video_loop(self, event=None):
         """Touche 0 (rangée du haut) : bascule la répétition en boucle des vidéos."""
         if getattr(self, "vh", None):
+            # Réinitialiser le mode ping-pong (ne pas mémoriser en sortant ou entrant)
+            self.ping_pong_active = False
+            self.vh.set_ping_pong(False)
+
             is_loop = self.vh.toggle_entire_video_loop()
             self.liste.play_mode = True
             if getattr(self, "audio_sync_active", False) and self.liste.is_current_video():
@@ -753,6 +778,12 @@ class EventHandler:
 
         if not self.liste.image_list:
             return
+
+        # Si le mode Ping-Pong est actif sur la vidéo, laisser VideoHandler gérer la bascule aller-retour
+        if self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "ping_pong_active", False):
+            self.vh._toggle_direction()
+            return
+
         if self.active_loop_key is not None:
             return
 
@@ -1033,15 +1064,18 @@ class EventHandler:
                             else:
                                 nxt = start
 
-        # --- PRIORITÉ: boucle infinie vidéo active (Touche 0) sur la vidéo courante ---
-        elif self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "loop_entire_video", False):
+        # --- PRIORITÉ: boucle infinie vidéo active (Touche 0 ou sous-boucle ou ping-pong) sur la vidéo courante ---
+        elif self.liste.is_current_video() and getattr(self, "vh", None) and (getattr(self.vh, "loop_entire_video", False) or self.active_loop_key is not None or getattr(self.vh, "ping_pong_active", False)):
             if getattr(self, "audio_sync_active", False):
                 self.liste.previous_index = cur
                 self.liste.current_index = cur
                 try:
-                    self.vh.seek(0.0)
-                    if not getattr(self.vh, "is_playing", False):
-                        self.vh.start_playback()
+                    if getattr(self.vh, "ping_pong_active", False):
+                        self.vh._toggle_direction()
+                    else:
+                        self.vh.seek(0.0)
+                        if not getattr(self.vh, "is_playing", False):
+                            self.vh.start_playback()
                 except Exception:
                     pass
                 try:
@@ -1050,7 +1084,7 @@ class EventHandler:
                     self.play_after_id = None
                 return
             else:
-                # Hors Sync Audio, la vidéo boucle nativement en matériel
+                # Hors Sync Audio, la vidéo boucle sur elle-même (ou ping-pong géré par vh)
                 return
 
         else:
@@ -2011,6 +2045,11 @@ class EventHandler:
             self.root.title(f"PicDj — Aucune boucle sur {key}")
             return
 
+        # Par défaut, aucune boucle ping-pong à l'entrée d'une boucle
+        self.ping_pong_active = False
+        if getattr(self, "vh", None):
+            self.vh.set_ping_pong(False)
+
         self.active_loop_key = key
         all_loops_suffix = " [Sequential Mode 🔄]" if self.all_loops_active else ""
 
@@ -2086,6 +2125,11 @@ class EventHandler:
         key = self.active_loop_key
         self.active_loop_key = None
         self.all_loops_active = False
+
+        # Réinitialiser le ping-pong en sortant de la boucle (ne pas mémoriser)
+        self.ping_pong_active = False
+        if getattr(self, "vh", None):
+            self.vh.set_ping_pong(False)
 
         if getattr(self, "vh", None):
             self.vh.clear_loop_bounds()

@@ -1,7 +1,9 @@
-# video_handler.py
-
 import vlc
 import time
+import subprocess
+import threading
+import hashlib
+import tempfile
 from pathlib import Path
 
 class VideoHandler:
@@ -40,6 +42,17 @@ class VideoHandler:
         self.loop_end_time = None    # sec
         self.loop_entire_video = False # Répétition en boucle de la vidéo entière (Touche 0 du haut)
         
+        # Mode Ping-Pong vidéo (Aller-retour en boucle)
+        self.ping_pong_active = False
+        self.video_direction = 1       # 1: Avant, -1: Arrière
+        self.reversed_media_path = None
+        self._reverse_cache = {}
+        self._cache_dir = Path(tempfile.gettempdir()) / "picdj_video_cache"
+        try:
+            self._cache_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+
         self.is_playing = False
         self.is_paused = False
         self._loop_timer_id = None
@@ -70,8 +83,15 @@ class VideoHandler:
         self.current_path = path
         self.duration = 0.0
         self.current_time = s_t if s_t is not None else 0.0
+        self.video_direction = 1
+        self.reversed_media_path = None
         self._video_start_time = time.time()
         self._vlc_ended_flag = False
+
+        # Si le mode ping-pong est actif, préparer le clip inversé et désactiver le repeat interne VLC
+        if getattr(self, "ping_pong_active", False):
+            should_loop = False
+            self._prepare_reversed_video(path, s_t, e_t)
 
         try:
             # 1. Arrêt propre du décodage précédent pour libérer les surfaces Direct3D
@@ -103,7 +123,7 @@ class VideoHandler:
                 media = self.root.mcm.get_vlc_media(path, loop=should_loop, start_time=s_t, stop_time=e_t)
             if media is None:
                 opts = [":file-caching=300", ":network-caching=300", ":no-sub-autodetect-file"]
-                if should_loop:
+                if should_loop and not getattr(self, "ping_pong_active", False):
                     opts.append(":input-repeat=65535")
                 if s_t is not None and s_t >= 0:
                     opts.append(f":start-time={s_t:.3f}")
@@ -132,9 +152,80 @@ class VideoHandler:
             self.duration = float(dur_ms / 1000.0) if dur_ms > 0 else 0.0
 
             self._update_title(self.current_time)
-            print(f"[VideoHandler VLC] Chargé : {path.name} (Boucle={should_loop})")
+            print(f"[VideoHandler VLC] Chargé : {path.name} (Boucle={should_loop}, PingPong={getattr(self, 'ping_pong_active', False)})")
         except Exception as e:
             print(f"[VideoHandler VLC] Erreur chargement : {e}")
+
+    def _prepare_reversed_video(self, path: Path, start_time: float = None, stop_time: float = None):
+        """Génère en arrière-plan la version inversée du segment vidéo via FFmpeg avec mise en cache."""
+        if not path or not path.exists():
+            return
+
+        try:
+            s_val = round(start_time, 2) if start_time is not None else None
+            e_val = round(stop_time, 2) if stop_time is not None else None
+            st = path.stat()
+            cache_key = (str(path.resolve()), s_val, e_val, st.st_mtime, st.st_size)
+
+            if cache_key in self._reverse_cache:
+                cached_p = self._reverse_cache[cache_key]
+                if cached_p and cached_p.exists() and cached_p.stat().st_size > 0:
+                    self.reversed_media_path = cached_p
+                    return
+
+            key_str = f"{path.resolve()}_{s_val}_{e_val}_{st.st_mtime}_{st.st_size}"
+            key_hash = hashlib.md5(key_str.encode("utf-8")).hexdigest()
+            output_path = self._cache_dir / f"rev_{key_hash}.mp4"
+
+            if output_path.exists() and output_path.stat().st_size > 0:
+                self._reverse_cache[cache_key] = output_path
+                self.reversed_media_path = output_path
+                return
+
+            def _worker():
+                try:
+                    cmd = ["ffmpeg", "-y"]
+                    if s_val is not None and e_val is not None:
+                        cmd.extend(["-ss", f"{s_val:.3f}", "-to", f"{e_val:.3f}"])
+                    cmd.extend([
+                        "-i", str(path),
+                        "-vf", "reverse",
+                        "-af", "areverse",
+                        "-c:v", "libx264",
+                        "-preset", "ultrafast",
+                        "-crf", "22",
+                        "-c:a", "aac",
+                        str(output_path)
+                    ])
+                    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if res.returncode != 0 or not output_path.exists() or output_path.stat().st_size == 0:
+                        # Repli silencieux sans audio si l'inversion audio échoue
+                        cmd_fallback = ["ffmpeg", "-y"]
+                        if s_val is not None and e_val is not None:
+                            cmd_fallback.extend(["-ss", f"{s_val:.3f}", "-to", f"{e_val:.3f}"])
+                        cmd_fallback.extend([
+                            "-i", str(path),
+                            "-vf", "reverse",
+                            "-an",
+                            "-c:v", "libx264",
+                            "-preset", "ultrafast",
+                            "-crf", "22",
+                            str(output_path)
+                        ])
+                        subprocess.run(cmd_fallback, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+                    if output_path.exists() and output_path.stat().st_size > 0:
+                        self._reverse_cache[cache_key] = output_path
+                        if self.current_path == path and getattr(self, "ping_pong_active", False):
+                            self.reversed_media_path = output_path
+                            print(f"[VideoHandler] Clip inversé prêt : {output_path.name}")
+                except Exception as err:
+                    print(f"[VideoHandler] Erreur génération reverse: {err}")
+
+            t = threading.Thread(target=_worker, daemon=True)
+            t.start()
+        except Exception as e:
+            print(f"[VideoHandler] Erreur _prepare_reversed_video: {e}")
 
     def _rendre_sous_fenetres_souris_transparentes(self):
         """
@@ -199,6 +290,10 @@ class VideoHandler:
         if not self.current_path:
             return
         self._last_seek_time = time.time()
+        # Si on est en marche arrière lors d'un seek, repasser en avant au point demandé
+        if getattr(self, "video_direction", 1) == -1:
+            self._switch_to_forward(seek_time=time_sec)
+            return
         ms = int(time_sec * 1000.0)
         self.player.set_time(ms)
         self.current_time = time_sec
@@ -210,6 +305,10 @@ class VideoHandler:
             start_sec, end_sec = end_sec, start_sec
         self.loop_start_time = start_sec
         self.loop_end_time = end_sec
+        self.video_direction = 1
+        self.reversed_media_path = None
+        if getattr(self, "ping_pong_active", False) and self.current_path:
+            self._prepare_reversed_video(self.current_path, start_sec, end_sec)
         if self.current_path:
             self.charger_video(self.current_path, loop=True, start_time=start_sec, stop_time=end_sec)
 
@@ -235,9 +334,91 @@ class VideoHandler:
         had_bounds = (self.loop_start_time is not None or self.loop_end_time is not None)
         self.loop_start_time = None
         self.loop_end_time = None
+        self.video_direction = 1
+        self.reversed_media_path = None
         if had_bounds and self.current_path and not getattr(self, "loop_entire_video", False):
             cur_t = self.current_time
             self.charger_video(self.current_path, loop=False, start_time=cur_t)
+
+    def set_ping_pong(self, active: bool):
+        """Active ou désactive le mode ping-pong vidéo."""
+        self.ping_pong_active = bool(active)
+        if not self.ping_pong_active:
+            # Si on désactive le ping-pong en marche arrière, revenir immédiatement en lecture avant
+            if getattr(self, "video_direction", 1) == -1:
+                cur_t = self.current_time
+                self._switch_to_forward(seek_time=cur_t)
+            else:
+                self._update_title(self.current_time)
+        else:
+            # Préparer le clip inversé si ce n'est pas déjà fait
+            if self.current_path:
+                self._prepare_reversed_video(self.current_path, self.loop_start_time, self.loop_end_time)
+                # Recharger immédiatement sans input-repeat pour que la fin soit interceptée sans boucle interne
+                cur_t = self.current_time
+                self._switch_to_forward(seek_time=cur_t)
+
+    def _toggle_direction(self):
+        """Bascule la direction de lecture ping-pong (avant <-> arrière)."""
+        if getattr(self, "video_direction", 1) == 1:
+            if self.reversed_media_path and self.reversed_media_path.exists() and self.reversed_media_path.stat().st_size > 0:
+                self._switch_to_reverse()
+            else:
+                # Si le clip inversé est encore en cours de rendu FFmpeg, reboucler en avant
+                self._switch_to_forward(seek_time=(self.loop_start_time or 0.0))
+        else:
+            self._switch_to_forward(seek_time=(self.loop_start_time or 0.0))
+
+    def _switch_to_reverse(self):
+        """Bascule la lecture vers le flux vidéo inversé."""
+        if not self.reversed_media_path or not self.reversed_media_path.exists():
+            return
+        self.video_direction = -1
+        self._vlc_ended_flag = False
+        try:
+            opts = [":file-caching=300", ":network-caching=300", ":no-sub-autodetect-file"]
+            media = self.vlc_instance.media_new(str(self.reversed_media_path), *opts)
+            self.player.set_media(media)
+            self.player.audio_set_volume(int(self.video_volume * 100))
+            self.player.audio_set_mute(self.video_muted)
+            self.player.play()
+            self._video_start_time = time.time()
+            self.is_playing = True
+            self.is_paused = False
+            self._start_loop_timer()
+            self._update_title(self.current_time)
+        except Exception as e:
+            print(f"[VideoHandler] Erreur switch_to_reverse: {e}")
+            self.video_direction = 1
+
+    def _switch_to_forward(self, seek_time=None):
+        """Bascule la lecture vers le flux vidéo avant."""
+        if not self.current_path:
+            return
+        self.video_direction = 1
+        self._vlc_ended_flag = False
+        s_t = seek_time if seek_time is not None else (self.loop_start_time if self.loop_start_time is not None else 0.0)
+        e_t = self.loop_end_time
+        try:
+            opts = [":file-caching=300", ":network-caching=300", ":no-sub-autodetect-file"]
+            if not getattr(self, "ping_pong_active", False) and (getattr(self, "loop_entire_video", False) or (s_t is not None and e_t is not None)):
+                opts.append(":input-repeat=65535")
+            if s_t is not None and s_t >= 0:
+                opts.append(f":start-time={s_t:.3f}")
+            if e_t is not None and e_t > 0:
+                opts.append(f":stop-time={e_t:.3f}")
+            media = self.vlc_instance.media_new(str(self.current_path), *opts)
+            self.player.set_media(media)
+            self.player.audio_set_volume(int(self.video_volume * 100))
+            self.player.audio_set_mute(self.video_muted)
+            self.player.play()
+            self._video_start_time = time.time()
+            self.is_playing = True
+            self.is_paused = False
+            self._start_loop_timer()
+            self._update_title(s_t if s_t is not None else 0.0)
+        except Exception as e:
+            print(f"[VideoHandler] Erreur switch_to_forward: {e}")
 
     def _start_loop_timer(self):
         self._stop_loop_timer()
@@ -261,11 +442,33 @@ class VideoHandler:
         if (now - getattr(self, "_video_start_time", 0.0)) < 0.15:
             return
 
-        # Si une boucle infinie ou sous-boucle est active, relancer proprement
+        # 🎵 Synchronisation Audio active (T) avec diaporama/tempo
+        if getattr(self.root, "eh", None) and getattr(self.root.eh, "audio_sync_active", False) and getattr(self.root.eh, "play_after_id", None) is not None:
+            if getattr(self, "ping_pong_active", False):
+                self._toggle_direction()
+            else:
+                try:
+                    self.player.stop()
+                    self.player.play()
+                except Exception:
+                    pass
+            return
+
+        # Si le mode Ping-Pong est actif : bascule automatique avant <-> arrière
+        if getattr(self, "ping_pong_active", False):
+            self._toggle_direction()
+            return
+
+        # Si une boucle infinie ou sous-boucle est active (non ping-pong), relancer proprement
         if getattr(self, "loop_entire_video", False) or (self.loop_start_time is not None and self.loop_end_time is not None):
             try:
+                loop_start = self.loop_start_time if (self.loop_start_time is not None and not getattr(self, "loop_entire_video", False)) else 0.0
                 self.player.stop()
-                self.player.play()
+                if loop_start > 0:
+                    self.player.play()
+                    self.player.set_time(int(loop_start * 1000.0))
+                else:
+                    self.player.play()
                 self._video_start_time = time.time()
                 self.is_playing = True
                 self.is_paused = False
@@ -295,14 +498,51 @@ class VideoHandler:
         # Sécurité : ne vérifier la fin que si la vidéo a tourné depuis au moins 150 ms
         can_end = (now - getattr(self, "_video_start_time", 0.0)) >= 0.15
 
-        # 1. Vérification du drapeau de fin de lecture VLC (Thread-safe)
-        if getattr(self, "_vlc_ended_flag", False):
-            self._vlc_ended_flag = False
-            if can_end:
-                self._handle_video_ended_transition()
-                return
-
         try:
+            # Mise à jour préalable du temps et de la durée
+            ms = self.player.get_time()
+            dur_ms = self.player.get_length()
+            if dur_ms > 0:
+                self.duration = float(dur_ms / 1000.0)
+            if ms > 0:
+                elapsed_sec = float(ms / 1000.0)
+                if getattr(self, "video_direction", 1) == -1:
+                    # En marche arrière : calcul du timestamp virtuel équivalent
+                    if self.loop_start_time is not None and self.loop_end_time is not None:
+                        self.current_time = max(self.loop_start_time, self.loop_end_time - elapsed_sec)
+                    else:
+                        self.current_time = max(0.0, self.duration - elapsed_sec)
+                else:
+                    self.current_time = elapsed_sec
+
+            # 1. Vérification du drapeau de fin de lecture VLC (Thread-safe)
+            if getattr(self, "_vlc_ended_flag", False):
+                self._vlc_ended_flag = False
+                if can_end:
+                    self._handle_video_ended_transition()
+                    return
+
+            # 2. Vérification de fin en marche avant (Ping-pong ou sous-boucle)
+            if getattr(self, "video_direction", 1) == 1:
+                if getattr(self, "ping_pong_active", False):
+                    target_end = self.loop_end_time if self.loop_end_time is not None else self.duration
+                    if target_end > 0 and self.current_time >= (target_end - 0.15):
+                        if can_end:
+                            self._handle_video_ended_transition()
+                            return
+                elif self.loop_end_time is not None:
+                    if self.current_time >= (self.loop_end_time - 0.08):
+                        if can_end:
+                            self._handle_video_ended_transition()
+                            return
+
+            # 3. Vérification de fin en marche arrière
+            if getattr(self, "video_direction", 1) == -1 and dur_ms > 0:
+                if (dur_ms - ms) <= 150:
+                    if can_end:
+                        self._handle_video_ended_transition()
+                        return
+
             state = self.player.get_state()
             if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error):
                 if state in (vlc.State.Ended, vlc.State.Stopped):
@@ -317,14 +557,6 @@ class VideoHandler:
                         self.root.after(50, self.root.eh.on_video_ended)
                     return
                 return
-
-            ms = self.player.get_time()
-            if ms > 0:
-                self.current_time = float(ms / 1000.0)
-
-            dur_ms = self.player.get_length()
-            if dur_ms > 0:
-                self.duration = float(dur_ms / 1000.0)
 
             self._update_title(self.current_time)
         except Exception:
@@ -344,7 +576,15 @@ class VideoHandler:
         audio_status = "🔇" if self.video_muted else f"🔊 {vol_pct}%"
         
         loop_str = ""
-        if getattr(self, "loop_entire_video", False):
+        if getattr(self, "ping_pong_active", False):
+            dir_icon = "◀️" if getattr(self, "video_direction", 1) == -1 else "▶️"
+            if self.loop_start_time is not None and self.loop_end_time is not None:
+                s_m, s_s = divmod(int(self.loop_start_time), 60)
+                e_m, e_s = divmod(int(self.loop_end_time), 60)
+                loop_str = f" 🔁 🏓 [Ping-Pong {dir_icon} {s_m:02d}:{s_s:02d} -> {e_m:02d}:{e_s:02d}]"
+            else:
+                loop_str = f" 🔁 🏓 [Ping-Pong {dir_icon}]"
+        elif getattr(self, "loop_entire_video", False):
             loop_str = " 🔁 [Boucle infinie active]"
         elif self.loop_start_time is not None and self.loop_end_time is not None:
             s_m, s_s = divmod(int(self.loop_start_time), 60)
@@ -389,6 +629,9 @@ class VideoHandler:
         """Ferme la vidéo courante et libère les ressources."""
         self.is_playing = False
         self.is_paused = False
+        self.video_direction = 1
+        self.ping_pong_active = False
+        self.reversed_media_path = None
         self._stop_loop_timer()
         try:
             self.player.stop()

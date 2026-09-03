@@ -264,7 +264,7 @@ class UI:
             "Numpad + / - : Accelerate / Decelerate slideshow speed\n"
             "Shift (release) : Toggle reverse play\n"
             "R : Toggle random play\n"
-            "/ (or Numpad Divide) : Toggle Ping-Pong loop mode\n"
+            "/ (or Numpad Divide) : Toggle Ping-Pong loop mode (Images & Videos)\n"
             "S (hold and release) : Tap-tempo (set speed based on hold duration)\n"
             "T : Toggle Real-Time Audio Tempo Sync (Auto BPM from system audio)\n\n"
             

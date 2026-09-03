@@ -91,6 +91,14 @@ class PicDj(TkinterDnD.Tk):
 
         try:
             if self.vh.is_video_file(path):
+                # Nettoyer tout timer diaporama résiduel (ex: venant d'une image précédente)
+                if hasattr(self, 'eh') and not getattr(self.eh, 'audio_sync_active', False):
+                    if getattr(self.eh, "play_after_id", None) is not None:
+                        try:
+                            self.after_cancel(self.eh.play_after_id)
+                        except Exception:
+                            pass
+                        self.eh.play_after_id = None
                 self.vh.charger_video(path)
                 if not from_slideshow and self.liste.play_mode and hasattr(self, 'eh') and getattr(self.eh, 'audio_sync_active', False):
                     self.eh._reset_play_timer()
