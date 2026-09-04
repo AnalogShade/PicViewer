@@ -42,7 +42,10 @@ class Liste:
         if not self.image_list:
             return 0
         if self.random_play:
-            return random.randint(0, len(self.image_list) - 1)
+            if len(self.image_list) > 1:
+                candidates = [i for i in range(len(self.image_list)) if i != self.current_index]
+                return random.choice(candidates)
+            return 0
         else:
             return (self.current_index + 1) % len(self.image_list)
         

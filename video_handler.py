@@ -69,7 +69,7 @@ class VideoHandler:
         video_exts = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".ogv"}
         return path.suffix.lower() in video_exts
 
-    def charger_video(self, path: Path, loop: bool = None, start_time: float = None, stop_time: float = None):
+    def charger_video(self, path: Path, loop: bool = None, start_time: float = None, stop_time: float = None, resume_time: float = None):
         """Ouvre et initialise la vidéo dans le Canvas Tkinter via VLC de manière fluide, native et sécurisée."""
         if not path or not path.exists():
             return
@@ -82,8 +82,9 @@ class VideoHandler:
 
         self._stop_loop_timer()
         self.current_path = path
-        self.duration = 0.0
-        self.current_time = s_t if s_t is not None else 0.0
+        old_dur = getattr(self, "duration", 0.0)
+        self.duration = old_dur if old_dur > 0 else 0.0
+        self.current_time = resume_time if resume_time is not None else (s_t if s_t is not None else 0.0)
         self.video_direction = 1
         self.pingpong_media_path = None
         self._is_playing_pingpong_media = False
@@ -142,6 +143,21 @@ class VideoHandler:
             self.player.play()
             self.is_playing = True
             self.is_paused = False
+
+            # Reprise à la position demandée sans altérer la boucle native
+            if resume_time is not None and resume_time > 0:
+                seek_ms = int(resume_time * 1000.0)
+                try:
+                    self.player.set_time(seek_ms)
+                except Exception:
+                    pass
+                def _do_resume(target=seek_ms):
+                    try:
+                        self.player.set_time(target)
+                    except Exception:
+                        pass
+                self.root.after(40, _do_resume)
+
             self._start_loop_timer()
 
             # Rendre la sous-fenêtre vidéo VLC transparente aux clics souris
@@ -150,7 +166,8 @@ class VideoHandler:
             dur_ms = self.player.get_length()
             if dur_ms <= 0 and media:
                 dur_ms = media.get_duration()
-            self.duration = float(dur_ms / 1000.0) if dur_ms > 0 else 0.0
+            if dur_ms > 0:
+                self.duration = float(dur_ms / 1000.0)
 
             self._update_title(self.current_time)
             print(f"[VideoHandler VLC] Chargé : {path.name} (Boucle={should_loop}, PingPong={getattr(self, 'ping_pong_active', False)})")
@@ -256,14 +273,27 @@ class VideoHandler:
         rel_t = max(0.0, min(seg_duration, self.current_time - (self.loop_start_time or 0.0))) if seg_duration > 0 else 0.0
 
         try:
+            # Ne JAMAIS ajouter :start-time ici car cela redéfinit le point d'entrée permanent de boucle
             opts = [":file-caching=300", ":network-caching=300", ":no-sub-autodetect-file", ":input-repeat=65535"]
-            if rel_t > 0:
-                opts.append(f":start-time={rel_t:.3f}")
             media = self.vlc_instance.media_new(str(self.pingpong_media_path), *opts)
             self.player.set_media(media)
             self.player.audio_set_volume(int(self.video_volume * 100))
             self.player.audio_set_mute(self.video_muted)
             self.player.play()
+
+            if rel_t > 0.05:
+                seek_ms = int(rel_t * 1000.0)
+                try:
+                    self.player.set_time(seek_ms)
+                except Exception:
+                    pass
+                def _do_pingpong_seek(target=seek_ms):
+                    try:
+                        self.player.set_time(target)
+                    except Exception:
+                        pass
+                self.root.after(40, _do_pingpong_seek)
+
             self._is_playing_pingpong_media = True
             self.video_direction = 1
             self._video_start_time = time.time()
@@ -375,9 +405,9 @@ class VideoHandler:
         if self.current_path:
             cur_t = self.current_time
             if self.loop_entire_video:
-                self.charger_video(self.current_path, loop=True, start_time=cur_t)
+                self.charger_video(self.current_path, loop=True, resume_time=cur_t)
             else:
-                self.charger_video(self.current_path, loop=False, start_time=cur_t)
+                self.charger_video(self.current_path, loop=False, resume_time=cur_t)
 
         return self.loop_entire_video
 
@@ -391,16 +421,18 @@ class VideoHandler:
         self.pingpong_media_path = None
         if had_bounds and self.current_path and not getattr(self, "loop_entire_video", False):
             cur_t = self.current_time
-            self.charger_video(self.current_path, loop=False, start_time=cur_t)
+            self.charger_video(self.current_path, loop=False, resume_time=cur_t)
 
-    def set_ping_pong(self, active: bool):
+    def set_ping_pong(self, active: bool, reload_if_needed: bool = True):
         """Active ou désactive le mode ping-pong vidéo."""
         self.ping_pong_active = bool(active)
         if not self.ping_pong_active:
             if getattr(self, "_is_playing_pingpong_media", False):
                 self._is_playing_pingpong_media = False
-                cur_t = self.current_time
-                self.charger_video(self.current_path, loop=getattr(self, "loop_entire_video", False), start_time=cur_t, stop_time=self.loop_end_time)
+                if reload_if_needed and self.current_path:
+                    cur_t = self.current_time
+                    loop_on = getattr(self, "loop_entire_video", False) or (self.loop_start_time is not None and self.loop_end_time is not None)
+                    self.charger_video(self.current_path, loop=loop_on, start_time=self.loop_start_time, stop_time=self.loop_end_time, resume_time=cur_t)
             self.video_direction = 1
             self._update_title(self.current_time)
         else:
@@ -434,14 +466,6 @@ class VideoHandler:
         if getattr(self, "_is_playing_pingpong_media", False):
             return
 
-        # 🎵 Synchronisation Audio active (T) avec diaporama/tempo
-        if getattr(self.root, "eh", None) and getattr(self.root.eh, "audio_sync_active", False) and getattr(self.root.eh, "play_after_id", None) is not None:
-            try:
-                self.player.stop()
-                self.player.play()
-            except Exception:
-                pass
-            return
 
         # Si une boucle infinie ou sous-boucle est active (non ping-pong), relancer proprement
         if getattr(self, "loop_entire_video", False) or (self.loop_start_time is not None and self.loop_end_time is not None):
@@ -489,6 +513,11 @@ class VideoHandler:
                 if ms > 0:
                     elapsed = float(ms / 1000.0)
                     seg_duration = (self.loop_end_time - self.loop_start_time) if (self.loop_start_time is not None and self.loop_end_time is not None) else self.duration
+                    if seg_duration <= 0:
+                        total_len = self.player.get_length()
+                        if total_len > 0:
+                            self.duration = float(total_len / 2000.0)
+                            seg_duration = self.duration
                     if seg_duration > 0:
                         cycle_pos = elapsed % (2.0 * seg_duration)
                         if cycle_pos <= seg_duration:

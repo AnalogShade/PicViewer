@@ -482,9 +482,9 @@ class EventHandler:
     def toggle_video_loop(self, event=None):
         """Touche 0 (rangée du haut) : bascule la répétition en boucle des vidéos."""
         if getattr(self, "vh", None):
-            # Réinitialiser le mode ping-pong (ne pas mémoriser en sortant ou entrant)
+            # Réinitialiser le mode ping-pong sans collision de rechargement
             self.ping_pong_active = False
-            self.vh.set_ping_pong(False)
+            self.vh.set_ping_pong(False, reload_if_needed=False)
 
             is_loop = self.vh.toggle_entire_video_loop()
             self.liste.play_mode = True
@@ -670,14 +670,18 @@ class EventHandler:
             if not pool:
                 pool = [cur_idx]
             while len(self._random_lookahead) < count:
-                last_val = self._random_lookahead[-1] if self._random_lookahead else cur_idx
-                candidates = [i for i in pool if i != cur_idx and i != last_val]
+                excluded = set(self._random_lookahead)
+                if cur_idx is not None and cur_idx >= 0:
+                    excluded.add(cur_idx)
+                candidates = [i for i in pool if i not in excluded] if len(pool) > len(excluded) else [i for i in pool if i != (self._random_lookahead[-1] if self._random_lookahead else cur_idx)]
                 nxt = random.choice(candidates) if candidates else pool[0]
                 self._random_lookahead.append(nxt)
         elif total > 1:
             while len(self._random_lookahead) < count:
-                last_val = self._random_lookahead[-1] if self._random_lookahead else cur_idx
-                candidates = [i for i in range(total) if i != cur_idx and i != last_val]
+                excluded = set(self._random_lookahead)
+                if cur_idx is not None and cur_idx >= 0:
+                    excluded.add(cur_idx)
+                candidates = [i for i in range(total) if i not in excluded] if total > len(excluded) else [i for i in range(total) if i != cur_idx]
                 nxt = random.choice(candidates) if candidates else (cur_idx + 1) % total
                 self._random_lookahead.append(nxt)
         else:
@@ -795,15 +799,6 @@ class EventHandler:
                 pass
             return
 
-        # 🎵 Si la Synchronisation Audio (T) est active : la vidéo ne doit PAS changer
-        # avant le battement de tempo ! Elle boucle sur elle-même en attendant le beat.
-        if getattr(self, "audio_sync_active", False) and getattr(self, "play_after_id", None) is not None:
-            try:
-                self.vh.player.stop()
-                self.vh.player.play()
-            except Exception:
-                pass
-            return
 
         # Passer au média suivant (séquentiel ou aléatoire selon random_play)
         self.afficher_image_suivante()
@@ -2047,7 +2042,7 @@ class EventHandler:
         # Par défaut, aucune boucle ping-pong à l'entrée d'une boucle
         self.ping_pong_active = False
         if getattr(self, "vh", None):
-            self.vh.set_ping_pong(False)
+            self.vh.set_ping_pong(False, reload_if_needed=False)
 
         self.active_loop_key = key
         all_loops_suffix = " [Sequential Mode 🔄]" if self.all_loops_active else ""
@@ -2128,7 +2123,7 @@ class EventHandler:
         # Réinitialiser le ping-pong en sortant de la boucle (ne pas mémoriser)
         self.ping_pong_active = False
         if getattr(self, "vh", None):
-            self.vh.set_ping_pong(False)
+            self.vh.set_ping_pong(False, reload_if_needed=False)
 
         if getattr(self, "vh", None):
             self.vh.clear_loop_bounds()
