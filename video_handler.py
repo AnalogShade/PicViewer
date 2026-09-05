@@ -160,8 +160,8 @@ class VideoHandler:
 
             self._start_loop_timer()
 
-            # Rendre la sous-fenêtre vidéo VLC transparente aux clics souris
-            self.root.after(100, self._rendre_sous_fenetres_souris_transparentes)
+            # Neutraliser immédiatement et proactivement toute sous-fenêtre vidéo VLC
+            self._planifier_neutralisation()
 
             dur_ms = self.player.get_length()
             if dur_ms <= 0 and media:
@@ -280,6 +280,7 @@ class VideoHandler:
             self.player.audio_set_volume(int(self.video_volume * 100))
             self.player.audio_set_mute(self.video_muted)
             self.player.play()
+            self._planifier_neutralisation()
 
             if rel_t > 0.05:
                 seek_ms = int(rel_t * 1000.0)
@@ -304,10 +305,49 @@ class VideoHandler:
         except Exception as e:
             print(f"[VideoHandler] Erreur _load_pingpong_media: {e}")
 
+    def _planifier_neutralisation(self):
+        """
+        Neutralise immédiatement toute sous-fenêtre native VLC et planifie des passes
+        rapprochées (0 ms, 15 ms, 35 ms, 70 ms, 120 ms, 200 ms) pour intercepter
+        la surface Direct3D dès sa création par le thread VLC.
+        """
+        self._rendre_sous_fenetres_souris_transparentes()
+        for delay in (15, 35, 70, 120, 200):
+            try:
+                self.root.after(delay, self._rendre_sous_fenetres_souris_transparentes)
+            except Exception:
+                pass
+
+    def _neutraliser_fenetre_vlc(self, hwnd):
+        """
+        Désactive la capture souris de la sous-fenêtre native VLC, lui applique le style WS_EX_TRANSPARENT
+        et élimine son curseur de classe Windows afin de garantir 0 ms d'affichage du curseur flèche.
+        """
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            if not user32.IsWindow(hwnd):
+                return
+            
+            # 1. Transférer immédiatement les clics, double-clic et molette vers le Canvas Tkinter
+            user32.EnableWindow(hwnd, False)
+
+            # 2. Rendre la sous-fenêtre transparente aux hit-tests de curseur Windows
+            GWL_EXSTYLE = -20
+            WS_EX_TRANSPARENT = 0x00000020
+            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            if not (ex & WS_EX_TRANSPARENT):
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT)
+
+            # 3. Supprimer tout curseur flèche associé à la classe de fenêtre
+            GCLP_HCURSOR = -12
+            user32.SetClassLongPtrW(hwnd, GCLP_HCURSOR, 0)
+        except Exception:
+            pass
+
     def _rendre_sous_fenetres_souris_transparentes(self):
         """
-        Désactive la capture souris de la sous-fenêtre vidéo native VLC pour que les clics,
-        le double-clic (plein écran) et la molette de souris soient directement transmis au Canvas Tkinter.
+        Neutralise toutes les sous-fenêtres vidéo natives VLC existantes sous le Canvas Tkinter.
         """
         try:
             if not self.is_playing or not self.current_path:
@@ -321,8 +361,7 @@ class VideoHandler:
             
             def enum_proc(hwnd, lparam):
                 try:
-                    if user32.IsWindow(hwnd):
-                        user32.EnableWindow(hwnd, False)
+                    self._neutraliser_fenetre_vlc(hwnd)
                 except Exception:
                     pass
                 return True
@@ -480,6 +519,7 @@ class VideoHandler:
                 self._video_start_time = time.time()
                 self.is_playing = True
                 self.is_paused = False
+                self._planifier_neutralisation()
                 self._start_loop_timer()
             except Exception:
                 pass
@@ -665,4 +705,14 @@ class VideoHandler:
         self.duration = 0.0
         self.current_time = 0.0
         self.clear_loop_bounds()
+
+    def detruire(self):
+        """Libère les ressources vidéo lors de la fermeture."""
+        try:
+            self.fermer()
+        except Exception:
+            pass
+
+    def __del__(self):
+        self.detruire()
 

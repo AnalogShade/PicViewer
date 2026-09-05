@@ -116,8 +116,13 @@ class PicDj(TkinterDnD.Tk):
 
 
 
-    
-
+    def destroy(self):
+        if hasattr(self, 'vh') and self.vh:
+            try:
+                self.vh.detruire()
+            except Exception:
+                pass
+        super().destroy()
 if __name__ == "__main__":
     from license_checker import verify_license_or_login
     if not verify_license_or_login():

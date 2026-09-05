@@ -38,6 +38,15 @@ class UI:
     def _creer_canvas(self):
         self.canvas = tk.Canvas(self.root, bg="#000", highlightthickness=0, cursor="none")
         self.canvas.pack(fill="both", expand=True)
+        self.canvas.bind("<Enter>", self._on_canvas_enter)
+
+    def _on_canvas_enter(self, event=None):
+        """Force immédiatement le curseur Windows à 0 lors du survol de la zone d'affichage."""
+        try:
+            import ctypes
+            ctypes.windll.user32.SetCursor(0)
+        except Exception:
+            pass
 
     def masquer_logo_et_hint(self):
         """Supprime le logo et le texte d'aide du canvas pour ne laisser qu'un fond noir pur."""
