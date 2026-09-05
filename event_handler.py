@@ -792,11 +792,13 @@ class EventHandler:
 
         # Si la boucle infinie vidéo (Touche 0) est active, répéter la vidéo sans changer de média
         if self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "loop_entire_video", False):
-            try:
-                self.vh.player.stop()
-                self.vh.player.play()
-            except Exception:
-                pass
+            state = self.vh.player.get_state()
+            if state != vlc.State.Playing:
+                try:
+                    self.vh.player.stop()
+                    self.vh.player.play()
+                except Exception:
+                    pass
             return
 
 
@@ -829,12 +831,19 @@ class EventHandler:
                 self.liste.current_index = self._loop_manual_next_prev(cur, +1)
         elif getattr(self.liste, "random_play", False):
             self._ensure_random_lookahead()
+            cand = None
             if self._random_lookahead:
-                self.liste.current_index = self._random_lookahead.pop(0)
+                cand = self._random_lookahead.pop(0)
             elif hasattr(self, "_next_random_index") and self._next_random_index is not None:
-                self.liste.current_index = self._next_random_index
+                cand = self._next_random_index
                 self._next_random_index = None
+
+            total = len(self.liste.image_list)
+            if cand is not None and 0 <= cand < total:
+                self.liste.current_index = cand
             else:
+                self._random_lookahead = []
+                self._next_random_index = None
                 self.liste.current_index = self.liste.get_next_index()
             self._ensure_random_lookahead()
         else:
@@ -1098,12 +1107,18 @@ class EventHandler:
                     nxt = n - 1
             elif getattr(self.liste, "random_play", False):
                 self._ensure_random_lookahead()
+                cand = None
                 if self._random_lookahead:
-                    nxt = self._random_lookahead.pop(0)
+                    cand = self._random_lookahead.pop(0)
                 elif hasattr(self, "_next_random_index") and self._next_random_index is not None:
-                    nxt = self._next_random_index
+                    cand = self._next_random_index
                     self._next_random_index = None
+
+                if cand is not None and 0 <= cand < n:
+                    nxt = cand
                 else:
+                    self._random_lookahead = []
+                    self._next_random_index = None
                     nxt = self.liste.get_next_index()
                 self._ensure_random_lookahead()
             else:
@@ -1310,6 +1325,10 @@ class EventHandler:
             self._main_backup = list(self.liste.image_list)
             self._main_backup_current = self.liste.get_current_path()
 
+            # Vider la file de prédiction aléatoire pour recalculer sur la sous-liste
+            self._random_lookahead = []
+            self._next_random_index = None
+
             # copie de sécurité de la sublist
             self.liste.image_list = list(self.liste.sub_list)
 
@@ -1320,7 +1339,7 @@ class EventHandler:
             else:
                 self.liste.current_index = 0
 
-            # Déclencher le préchargement immédiat de toute la sous-liste
+            # Déclencher le préchargement immédiat des médias voisins de la sous-liste
             if hasattr(self.root, "mcm") and self.root.mcm:
                 try:
                     self.root.mcm.preload_sublist(self.liste.sub_list)
@@ -1345,6 +1364,10 @@ class EventHandler:
             except Exception:
                 pass
             self.play_after_id = None
+
+        # Vider la file de prédiction aléatoire pour recalculer sur la liste principale
+        self._random_lookahead = []
+        self._next_random_index = None
 
         # IMPORTANT : mémoriser l'image courante dans la sublist AVANT de restaurer
         current_sub_path = self.liste.get_current_path()
@@ -2459,6 +2482,8 @@ class EventHandler:
             self.liste.reverse_play = img_data.get("reverse_play", False)
             self.liste.diaporama_intervalle = img_data.get("interval_ms", 2000)
             self._main_interval_ms = self.liste.diaporama_intervalle # resync vitesse globale
+            self._random_lookahead = []
+            self._next_random_index = None
 
             # SI MODE SUBLIST ACTIF : on doit configurer l'EventHandler pour qu'il puisse "quitter"
             if is_sublist_active:

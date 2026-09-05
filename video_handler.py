@@ -90,6 +90,9 @@ class VideoHandler:
         self._is_playing_pingpong_media = False
         self._video_start_time = time.time()
         self._vlc_ended_flag = False
+        self._last_seen_playback_ms = None
+        self._highest_seen_playback_ms = 0
+        self._last_seen_playback_time = time.time()
 
         # Si le mode ping-pong est actif, préparer le flux monolithique boomerang
         if getattr(self, "ping_pong_active", False):
@@ -122,10 +125,10 @@ class VideoHandler:
             # 4. Récupérer le média avec les options natives de boucle / streaming
             media = None
             if hasattr(self.root, "mcm") and self.root.mcm:
-                media = self.root.mcm.get_vlc_media(path, loop=should_loop, start_time=s_t, stop_time=e_t)
+                media = self.root.mcm.get_vlc_media(path, loop=True, start_time=s_t, stop_time=e_t)
             if media is None:
                 opts = [":file-caching=300", ":network-caching=300", ":no-sub-autodetect-file"]
-                if should_loop and not getattr(self, "ping_pong_active", False):
+                if not getattr(self, "ping_pong_active", False):
                     opts.append(":input-repeat=65535")
                 if s_t is not None and s_t >= 0:
                     opts.append(f":start-time={s_t:.3f}")
@@ -325,7 +328,27 @@ class VideoHandler:
         """
         try:
             import ctypes
+            from ctypes import wintypes
             user32 = ctypes.windll.user32
+            
+            # Déclarations ctypes 64-bits explicites pour éviter tout OverflowError
+            if not getattr(self, "_user32_signatures_initialized", False):
+                try:
+                    if hasattr(user32, 'SetClassLongPtrW'):
+                        user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+                        user32.SetClassLongPtrW.restype = ctypes.c_ssize_t
+                    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+                    user32.GetWindowLongW.restype = wintypes.LONG
+                    user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
+                    user32.SetWindowLongW.restype = wintypes.LONG
+                    user32.EnableWindow.argtypes = [wintypes.HWND, wintypes.BOOL]
+                    user32.EnableWindow.restype = wintypes.BOOL
+                    user32.IsWindow.argtypes = [wintypes.HWND]
+                    user32.IsWindow.restype = wintypes.BOOL
+                except Exception:
+                    pass
+                self._user32_signatures_initialized = True
+
             if not user32.IsWindow(hwnd):
                 return
             
@@ -341,7 +364,10 @@ class VideoHandler:
 
             # 3. Supprimer tout curseur flèche associé à la classe de fenêtre
             GCLP_HCURSOR = -12
-            user32.SetClassLongPtrW(hwnd, GCLP_HCURSOR, 0)
+            if hasattr(user32, 'SetClassLongPtrW'):
+                user32.SetClassLongPtrW(hwnd, GCLP_HCURSOR, 0)
+            else:
+                user32.SetClassLongW(hwnd, GCLP_HCURSOR, 0)
         except Exception:
             pass
 
@@ -434,19 +460,27 @@ class VideoHandler:
             self.charger_video(self.current_path, loop=True, start_time=start_sec, stop_time=end_sec)
 
     def toggle_entire_video_loop(self):
-        """Bascule on/off la répétition en boucle de la vidéo courante entière (Touche 0) de manière native."""
+        """Bascule on/off la répétition en boucle de la vidéo courante entière (Touche 0) de manière fluide et non destructive."""
         self.loop_entire_video = not getattr(self, "loop_entire_video", False)
         
         # S'assurer que le mode lecture globale continue reste actif
         if hasattr(self.root, "liste"):
             self.root.liste.play_mode = True
 
-        if self.current_path:
-            cur_t = self.current_time
-            if self.loop_entire_video:
-                self.charger_video(self.current_path, loop=True, resume_time=cur_t)
-            else:
-                self.charger_video(self.current_path, loop=False, resume_time=cur_t)
+        # Réinitialiser la mémoire crête pour que le cycle en cours se poursuive jusqu'à sa fin naturelle
+        if not self.loop_entire_video and hasattr(self, "player"):
+            try:
+                cur_ms = self.player.get_time()
+                self._highest_seen_playback_ms = max(0, cur_ms) if cur_ms > 0 else 0
+            except Exception:
+                self._highest_seen_playback_ms = 0
+
+        # Mise à jour immédiate du titre pour refléter l'état de la boucle
+        self._update_title(self.current_time)
+
+        # Si aucune vidéo n'est en cours de lecture, recharger avec le nouvel état
+        if not getattr(self, "is_playing", False) and self.current_path:
+            self.charger_video(self.current_path, loop=self.loop_entire_video)
 
         return self.loop_entire_video
 
@@ -506,16 +540,27 @@ class VideoHandler:
             return
 
 
-        # Si une boucle infinie ou sous-boucle est active (non ping-pong), relancer proprement
-        if getattr(self, "loop_entire_video", False) or (self.loop_start_time is not None and self.loop_end_time is not None):
+        # Si une sous-boucle est active (non ping-pong), repositionner instantanément sans couper le flux Direct3D
+        if self.loop_start_time is not None and self.loop_end_time is not None:
             try:
-                loop_start = self.loop_start_time if (self.loop_start_time is not None and not getattr(self, "loop_entire_video", False)) else 0.0
+                loop_start = self.loop_start_time
+                self.player.set_time(int(loop_start * 1000.0))
+                self.current_time = loop_start
+                self._update_title(self.current_time)
+            except Exception:
+                pass
+            return
+
+        # Si la boucle infinie entière est active
+        if getattr(self, "loop_entire_video", False):
+            state = self.player.get_state()
+            # Si VLC est déjà en lecture (boucle native input-repeat), ne rien perturber (0 ms de coupure)
+            if state == vlc.State.Playing:
+                return
+            # Si VLC s'est réellement arrêté (ex: média sans input-repeat ou fin des répétitions)
+            try:
                 self.player.stop()
-                if loop_start > 0:
-                    self.player.play()
-                    self.player.set_time(int(loop_start * 1000.0))
-                else:
-                    self.player.play()
+                self.player.play()
                 self._video_start_time = time.time()
                 self.is_playing = True
                 self.is_paused = False
@@ -543,8 +588,9 @@ class VideoHandler:
             return
 
         now = time.time()
-        # Sécurité : ne vérifier la fin que si la vidéo a tourné depuis au moins 150 ms
-        can_end = (now - getattr(self, "_video_start_time", 0.0)) >= 0.15
+        elapsed = now - getattr(self, "_video_start_time", 0.0)
+        # Sécurité : ne vérifier la fin que si la vidéo a tourné depuis au moins 250 ms
+        can_end = elapsed >= 0.25
 
         # 0. Si le flux monolithique Ping-Pong est en cours de lecture
         if getattr(self, "_is_playing_pingpong_media", False) and getattr(self, "ping_pong_active", False):
@@ -584,19 +630,23 @@ class VideoHandler:
                 self.duration = float(dur_ms / 1000.0)
             if ms > 0:
                 self.current_time = float(ms / 1000.0)
+                self._highest_seen_playback_ms = max(getattr(self, "_highest_seen_playback_ms", 0), ms)
 
             # 1. Vérification du drapeau de fin de lecture VLC (Thread-safe)
             if getattr(self, "_vlc_ended_flag", False):
-                self._vlc_ended_flag = False
                 if can_end:
+                    self._vlc_ended_flag = False
                     self._handle_video_ended_transition()
                     return
 
-            # 2. Vérification de fin de sous-boucle normale
+            # 2. Vérification de fin de sous-boucle normale : repositionnement immédiat sans couper Direct3D
             if getattr(self, "video_direction", 1) == 1 and self.loop_end_time is not None:
                 if self.current_time >= (self.loop_end_time - 0.08):
                     if can_end:
-                        self._handle_video_ended_transition()
+                        loop_start = self.loop_start_time if self.loop_start_time is not None else 0.0
+                        self.player.set_time(int(loop_start * 1000.0))
+                        self.current_time = loop_start
+                        self._update_title(self.current_time)
                         return
 
             # 3. Vérification de fin en marche arrière
@@ -606,10 +656,44 @@ class VideoHandler:
                         self._handle_video_ended_transition()
                         return
 
+            # 4. Sécurité anti-blocage LibVLC EOF : détection de fin de cycle vers le prochain média
+            # IMPORTANT : Ne s'applique QUE si la vidéo n'est PAS en mode boucle infinie (Touche 0)
+            last_ms = getattr(self, "_last_seen_playback_ms", None)
+            if not getattr(self, "loop_entire_video", False) and self.loop_end_time is None and getattr(self, "video_direction", 1) == 1:
+                # A. Détection du bouclage natif VLC (wrap-around : saut instantané du dernier quart vers le début entre 2 ticks)
+                if last_ms is not None and dur_ms > 0 and last_ms >= (dur_ms * 0.80) and ms < (dur_ms * 0.20) and can_end:
+                    self._handle_video_ended_transition()
+                    return
+
+                # B. Proximité immédiate de la fin de vidéo
+                if dur_ms > 0 and can_end and self.current_time >= (self.duration - 0.08):
+                    self._handle_video_ended_transition()
+                    return
+
+                # C. Horloge figée en fin de vidéo (> 92% de la durée pendant plus de 200 ms)
+                if dur_ms > 0 and can_end and self.current_time >= (self.duration * 0.92):
+                    last_change = getattr(self, "_last_seen_playback_time", now)
+                    if last_ms is not None and ms == last_ms and (now - last_change) > 0.20:
+                        self._handle_video_ended_transition()
+                        return
+            elif getattr(self, "loop_entire_video", False):
+                # En mode boucle infinie, réinitialiser la crête au rebouclage pour le nouveau cycle
+                if last_ms is not None and dur_ms > 0 and last_ms >= (dur_ms * 0.80) and ms < (dur_ms * 0.20):
+                    self._highest_seen_playback_ms = ms
+
+            if ms != getattr(self, "_last_seen_playback_ms", None):
+                self._last_seen_playback_ms = ms
+                self._last_seen_playback_time = now
+
             state = self.player.get_state()
             if state in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error):
-                if state in (vlc.State.Ended, vlc.State.Stopped):
+                if state == vlc.State.Ended:
                     if can_end:
+                        self._handle_video_ended_transition()
+                        return
+                elif state == vlc.State.Stopped:
+                    highest_ms = getattr(self, "_highest_seen_playback_ms", 0)
+                    if dur_ms > 0 and highest_ms >= (dur_ms * 0.75) and can_end:
                         self._handle_video_ended_transition()
                         return
                 elif state == vlc.State.Error:

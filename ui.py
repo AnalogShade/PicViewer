@@ -44,6 +44,9 @@ class UI:
         """Force immédiatement le curseur Windows à 0 lors du survol de la zone d'affichage."""
         try:
             import ctypes
+            from ctypes import wintypes
+            ctypes.windll.user32.SetCursor.argtypes = [wintypes.HCURSOR]
+            ctypes.windll.user32.SetCursor.restype = wintypes.HCURSOR
             ctypes.windll.user32.SetCursor(0)
         except Exception:
             pass

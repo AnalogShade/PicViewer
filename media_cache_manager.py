@@ -40,8 +40,7 @@ class MediaCacheManager:
             return None
 
         path_str = str(path.resolve())
-        is_custom_options = loop or (start_time is not None) or (stop_time is not None)
-
+        is_custom_options = (start_time is not None) or (stop_time is not None)
         if not is_custom_options:
             with self._lock:
                 if path_str in self._video_cache:
@@ -52,10 +51,9 @@ class MediaCacheManager:
         opts = [
             ":file-caching=300",
             ":network-caching=300",
-            ":no-sub-autodetect-file"
+            ":no-sub-autodetect-file",
+            ":input-repeat=65535"
         ]
-        if loop:
-            opts.append(":input-repeat=65535")
         if start_time is not None and start_time >= 0:
             opts.append(f":start-time={start_time:.3f}")
         if stop_time is not None and stop_time > 0:
@@ -127,14 +125,30 @@ class MediaCacheManager:
 
     def preload_sublist(self, sublist_paths: list):
         """
-        Préchargement proactif prioritaire de l'ensemble des éléments de la sous-liste.
+        Préchargement proactif prioritaire des éléments clés de la sous-liste
+        limité à la capacité maximale du cache (max_video_cache) pour éviter
+        les tempêtes d'éviction et de destruction C massives.
         """
         if not sublist_paths:
             return
 
+        cur_p = getattr(self.vh, "current_path", None)
+        start_idx = 0
+        if cur_p and cur_p in sublist_paths:
+            try:
+                start_idx = sublist_paths.index(cur_p)
+            except Exception:
+                start_idx = 0
+
+        total = len(sublist_paths)
+        if total <= self.max_video_cache:
+            window = list(sublist_paths)
+        else:
+            window = [sublist_paths[(start_idx + i) % total] for i in range(self.max_video_cache)]
+
         images = []
         videos = []
-        for p in sublist_paths:
+        for p in window:
             if p and p.exists():
                 if self.vh.is_video_file(p):
                     videos.append(p)
@@ -172,7 +186,8 @@ class MediaCacheManager:
                             str(p),
                             ":file-caching=300",
                             ":network-caching=300",
-                            ":no-sub-autodetect-file"
+                            ":no-sub-autodetect-file",
+                            ":input-repeat=65535"
                         )
                         dur = media.get_duration()
                         if dur > 0:
