@@ -136,6 +136,8 @@ class EventHandler:
 
         self.root.bind("<Control-s>", self.save_session)
         self.root.bind("<Control-S>", self.save_session)
+        self.root.bind("<Control-l>", self.ouvrir_dialogue_compte)
+        self.root.bind("<Control-L>", self.ouvrir_dialogue_compte)
         self.root.bind("<Control-Shift-X>", self.vider_musique)
         self.root.bind("<Control-Shift-x>", self.vider_musique)
         # Tap-tempo / sync sur la touche S
@@ -2379,6 +2381,16 @@ class EventHandler:
             except Exception:
                 self.play_after_id = None
 
+        return "break"
+
+    def ouvrir_dialogue_compte(self, event=None):
+        """Ouvre l'interface de gestion du compte LouisCo Numérique et de licence."""
+        try:
+            from license_checker import get_license_status, show_login_fallback_dialog
+            st = get_license_status()
+            show_login_fallback_dialog(st)
+        except Exception as e:
+            print(f"[PicDJ] Erreur ouverture compte : {e}")
         return "break"
 
     def save_session(self, event=None):

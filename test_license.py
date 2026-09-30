@@ -85,8 +85,79 @@ def run_tests():
         assert len(machine_id) == 32
         print(f"  -> SUCCÈS : Empreinte machine générée = {machine_id}\n")
 
+        # TEST 6 : Période de grâce active (expirée de 2 jours mais authentique)
+        print("[TEST 6] Protection compte actif : Période de grâce (licence expirée de 2 jours)...")
+        from datetime import datetime, timezone, timedelta
+        now = datetime.now(timezone.utc)
+        expired_date = (now - timedelta(days=2)).isoformat()
+        with open(license_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        data["expires_at"] = expired_date
+        data["checksum"] = _compute_checksum(data, machine_id)
+        with open(license_file, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+
+        st = get_license_status()
+        assert st["is_licensed"] is True, "Le compte actif sous période de grâce doit être autorisé"
+        assert st["status"] == "grace_period"
+        assert st["grace_remaining_days"] >= 11
+        print(f"  -> SUCCÈS : Période de grâce reconnue ({st['grace_remaining_days']} jours restants) !\n")
+
+        # TEST 7 : Expiration complète au-delà de la période de grâce (20 jours)
+        print("[TEST 7] Expiration complète au-delà de la période de grâce (20 jours)...")
+        expired_far = (now - timedelta(days=20)).isoformat()
+        data["expires_at"] = expired_far
+        data["checksum"] = _compute_checksum(data, machine_id)
+        with open(license_file, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+
+        st = get_license_status()
+        assert st["is_licensed"] is False, "Au-delà de la grâce, la licence doit être refusée"
+        assert st["status"] == "expired"
+        print("  -> SUCCÈS : Expiration totale correctement détectée et bloquée.\n")
+
+        # TEST 8 : Changement de compte utilisateur (User A -> User B)
+        print("[TEST 8] Changement de compte utilisateur (nouvel utilisateur ou compte modifié)...")
+        saved_new = save_license(
+            user_id="user-switch-999",
+            email="nouveau.membre@louisconumerique.ca",
+            name="NouveauMembre",
+            tier="premium",
+            token="token-nouveau-compte",
+            refresh_token="ref-nouveau-compte",
+            days_valid=30
+        )
+        st = get_license_status()
+        assert st["is_licensed"] is True
+        assert st["user"]["email"] == "nouveau.membre@louisconumerique.ca"
+        assert st["user"]["tier"] == "premium"
+        assert st["days_remaining"] >= 29
+        print(f"  -> SUCCÈS : Changement de compte validé pour {st['user']['email']} (Tier: {st['user']['tier']}).\n")
+
+        # TEST 9 : Application d'un code d'activation (Secours sans navigateur)
+        print("[TEST 9] Activation par code d'activation copié du site web...")
+        from license_checker import apply_activation_code
+        import base64
+        from urllib.parse import quote
+        raw_code = quote(json.dumps({
+            "token": "tok_code_secours",
+            "refresh_token": "ref_code_secours",
+            "user_id": "user-code-abc",
+            "email": "abonne.site@louisco.local",
+            "name": "AbonneSite",
+            "tier": "beta_member",
+            "app_id": "picdj"
+        }))
+        code_b64 = base64.b64encode(raw_code.encode("utf-8")).decode("utf-8")
+        ok, msg = apply_activation_code(code_b64)
+        assert ok is True, f"L'activation par code a échoué: {msg}"
+        st = get_license_status()
+        assert st["is_licensed"] is True
+        assert st["user"]["email"] == "abonne.site@louisco.local"
+        print(f"  -> SUCCÈS : Code d'activation validé ({msg}) !\n")
+
         print("==================================================")
-        print("TOUS LES TESTS DE SÉCURITÉ SONT PASSÉS AVEC SUCCÈS !")
+        print("TOUS LES 9 TESTS DE SÉCURITÉ SONT PASSÉS AVEC SUCCÈS !")
         print("==================================================")
 
     finally:

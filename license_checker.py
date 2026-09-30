@@ -2,12 +2,17 @@
 license_checker.py - Module autonome de gestion de licence sécurisée pour PicDJ.
 Écosystème LouisCo Numérique (https://louisconumerique.ca)
 
-Fonctionnalités :
-1. Empreinte matérielle (get_machine_fingerprint) pour lier la licence à la machine.
-2. Signature d'intégrité SHA-256 (_compute_checksum) pour empêcher la falsification.
+Architecture de licence universelle :
+1. Empreinte matérielle (get_machine_fingerprint) liant la licence au terminal.
+2. Signature SHA-256 anti-falsification (_compute_checksum).
 3. Cache local de 30 jours (démarrage instantané < 1 ms si valide).
-4. Auto-réparation et Loopback SSO Web : ouvre le navigateur sur louisconumerique.ca
-   uniquement si la licence est absente, expirée ou corrompue.
+4. Auto-renouvellement silencieux via Supabase refresh_token (zéro friction pour l'utilisateur actif).
+5. Période de grâce de 14 jours : un membre abonné n'est jamais bloqué brutalement en cas de coupure réseau.
+6. Passerelle SSO Web avec loopback 127.0.0.1, gestion CORS et Private Network Access.
+7. Triple canal de secours :
+   - Redirection automatique & fetch local en arrière-plan
+   - Code d'activation copiable en 1 clic
+   - Connexion directe par courriel/mot de passe via l'API Supabase
 """
 
 import os
@@ -19,20 +24,28 @@ import platform
 import hashlib
 import webbrowser
 import threading
+import base64
+import urllib.request
+import urllib.error
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from http.server import HTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, unquote
 from typing import Dict, Any, Tuple, Optional
 
-# Configuration
+# Configuration de l'écosystème
 APP_ID = "picdj"
 APP_NAME = "PicDJ"
 DEFAULT_AUTH_URL = "https://louisconumerique.ca/auth/authorize"
 AUTH_GATEWAY_URL = os.environ.get("LOUISCO_AUTH_URL", DEFAULT_AUTH_URL)
 OFFLINE_GRACE_DAYS = 30
+GRACE_PERIOD_TOLERANCE_DAYS = 14
 
-# Sel d'intégrité (identique au standard LouisCo Numérique / StockLoc)
+# Configuration Supabase de LouisCo Numérique
+SUPABASE_URL = "https://xvbmbnlxbioymuvqcgoi.supabase.co"
+SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh2Ym1ibmx4YmlveW11dnFjZ29pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODcyNDg3NzEsImV4cCI6MjEwMjgyNDc3MX0.582OWk7bIAQ30SBK5I4cP99gw5xD-o7DJPsEW7b8S4A"
+
+# Sel d'intégrité (standard LouisCo Numérique)
 _INTEGRITY_SALT = "louisco_sec_hash_v1_integrity_check"
 
 
@@ -69,11 +82,11 @@ def _compute_checksum(data: Dict[str, Any], machine_id: str) -> str:
 def get_license_status() -> Dict[str, Any]:
     """
     Vérifie l'état actuel de la licence locale.
-    Retourne is_licensed=True si la licence est valide et non expirée (< 30 jours).
+    Retourne is_licensed=True si la licence est valide et non expirée (< 30 jours),
+    ou si elle est dans la période de grâce de 14 jours pour un compte légitime.
     """
     license_file = _get_license_file_path()
 
-    # Si le fichier n'existe pas dans LocalAppData, vérifie le dossier local de dev
     if not license_file.exists():
         dev_file = Path(__file__).resolve().parent / "license.json"
         if dev_file.exists():
@@ -82,7 +95,7 @@ def get_license_status() -> Dict[str, Any]:
             return {
                 "is_licensed": False,
                 "status": "missing",
-                "message": "Aucune licence trouvée. Authentification requise.",
+                "message": "Aucune licence trouvée. Authentification membre requise.",
                 "days_remaining": 0,
             }
 
@@ -98,7 +111,7 @@ def get_license_status() -> Dict[str, Any]:
             return {
                 "is_licensed": False,
                 "status": "tampered",
-                "message": "Fichier de licence invalide ou corrompu. Reconnexion requise.",
+                "message": "Fichier de licence invalide ou modifié. Reconnexion requise.",
                 "days_remaining": 0,
             }
 
@@ -120,12 +133,32 @@ def get_license_status() -> Dict[str, Any]:
         remaining = (expires_at - now).total_seconds()
         days_remaining = max(0, int(remaining // 86400))
 
+        # 3. Gestion de l'expiration et de la période de grâce de protection
         if remaining <= 0:
+            days_expired = int(abs(remaining) // 86400)
+            if days_expired <= GRACE_PERIOD_TOLERANCE_DAYS:
+                return {
+                    "is_licensed": True,
+                    "status": "grace_period",
+                    "message": f"Session expirée depuis {days_expired} jour(s). Période de grâce active.",
+                    "user": {
+                        "id": data.get("user_id"),
+                        "email": data.get("email"),
+                        "name": data.get("name", "Membre"),
+                        "tier": data.get("tier", "beta_member"),
+                    },
+                    "expires_at": expires_at_str,
+                    "days_remaining": 0,
+                    "days_expired": days_expired,
+                    "grace_remaining_days": max(0, GRACE_PERIOD_TOLERANCE_DAYS - days_expired),
+                }
+
             return {
                 "is_licensed": False,
                 "status": "expired",
                 "message": "Session de 30 jours expirée. Reconnexion requise.",
                 "days_remaining": 0,
+                "days_expired": days_expired,
             }
 
         return {
@@ -157,6 +190,7 @@ def save_license(
     name: str,
     tier: str = "beta_member",
     token: str = "",
+    refresh_token: str = "",
     days_valid: int = OFFLINE_GRACE_DAYS,
 ) -> Dict[str, Any]:
     """Sauvegarde la licence locale avec signature d'intégrité et empreinte machine."""
@@ -170,6 +204,7 @@ def save_license(
         "name": str(name or email.split("@")[0] if email else "Membre").capitalize(),
         "tier": str(tier or "beta_member"),
         "token": str(token or ""),
+        "refresh_token": str(refresh_token or ""),
         "issued_at": now.isoformat(),
         "last_verified_at": now.isoformat(),
         "expires_at": expires_at.isoformat(),
@@ -186,12 +221,105 @@ def save_license(
     return payload
 
 
+def silent_refresh_license() -> bool:
+    """
+    Tente de renouveler silencieusement la licence locale via le refresh_token Supabase.
+    Si le compte est toujours actif sur le site, la licence est prolongée de 30 jours sans popup.
+    """
+    license_file = _get_license_file_path()
+    if not license_file.exists():
+        return False
+
+    try:
+        with open(license_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        refresh_token = data.get("refresh_token")
+        if not refresh_token:
+            return False
+
+        url = f"{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token"
+        payload = json.dumps({"refresh_token": refresh_token}).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"apikey": SUPABASE_ANON_KEY, "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            if resp.status == 200:
+                res_data = json.loads(resp.read().decode("utf-8"))
+                user = res_data.get("user", {})
+                new_token = res_data.get("access_token", "")
+                new_refresh_token = res_data.get("refresh_token", refresh_token)
+                user_id = user.get("id") or data.get("user_id")
+                user_email = user.get("email") or data.get("email")
+                meta = user.get("user_metadata", {})
+                display_name = meta.get("full_name") or meta.get("username") or data.get("name") or user_email.split("@")[0]
+                role = meta.get("role", "user")
+                tier = "admin" if role == "admin" else ("premium" if meta.get("is_pro") else "beta_member")
+
+                save_license(
+                    user_id=user_id,
+                    email=user_email,
+                    name=display_name,
+                    tier=tier,
+                    token=new_token,
+                    refresh_token=new_refresh_token,
+                    days_valid=OFFLINE_GRACE_DAYS,
+                )
+                print(f"[PicDJ License] Auto-renouvellement transparent réussi pour {user_email}.")
+                return True
+    except Exception:
+        pass
+
+    return False
+
+
+def apply_activation_code(code_str: str) -> Tuple[bool, str]:
+    """Valide et applique un code d'activation copié depuis le site web."""
+    try:
+        cleaned = code_str.strip()
+        decoded_json = unquote(base64.b64decode(cleaned.encode("utf-8")).decode("utf-8"))
+        payload = json.loads(decoded_json)
+
+        token = payload.get("token", "")
+        refresh_token = payload.get("refresh_token", "")
+        user_id = payload.get("user_id", "")
+        email = payload.get("email", "")
+        name = payload.get("name", "Membre")
+        tier = payload.get("tier", "beta_member")
+
+        if not email and not token:
+            return False, "Code d'activation invalide ou incomplet."
+
+        save_license(
+            user_id=user_id,
+            email=email,
+            name=name,
+            tier=tier,
+            token=token,
+            refresh_token=refresh_token,
+            days_valid=OFFLINE_GRACE_DAYS,
+        )
+        return True, f"Licence activée avec succès pour {name} ({email}) !"
+    except Exception as e:
+        return False, f"Format du code non reconnu : {e}"
+
+
 class _AuthCallbackHandler(BaseHTTPRequestHandler):
     """Serveur HTTP éphémère pour capter le retour d'autorisation de louisconumerique.ca."""
 
     def log_message(self, format, *args):
-        # Désactiver les logs HTTP dans la console pour la propreté
         pass
+
+    def do_OPTIONS(self):
+        """Gérer le preflight CORS et Private Network Access des navigateurs modernes."""
+        self.send_response(200)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "*")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.end_headers()
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -199,22 +327,22 @@ class _AuthCallbackHandler(BaseHTTPRequestHandler):
             query_params = parse_qs(parsed.query)
 
             token = query_params.get("token", [""])[0]
+            refresh_token = query_params.get("refresh_token", [""])[0]
             email = query_params.get("email", [""])[0]
             name = query_params.get("name", [""])[0]
             tier = query_params.get("tier", ["beta_member"])[0]
             user_id = query_params.get("user_id", [""])[0]
 
             if token or email:
-                # Enregistrement réussi
                 self.server.auth_data = {
                     "token": token,
+                    "refresh_token": refresh_token,
                     "email": email,
                     "name": name,
                     "tier": tier,
                     "user_id": user_id,
                 }
 
-                # Page HTML de succès renvoyée au navigateur
                 html = """<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -266,15 +394,17 @@ class _AuthCallbackHandler(BaseHTTPRequestHandler):
 </html>"""
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Private-Network", "true")
                 self.end_headers()
                 self.wfile.write(html.encode("utf-8"))
 
-                # Déclenche l'arrêt du serveur
                 if hasattr(self.server, "auth_event"):
                     self.server.auth_event.set()
             else:
                 self.send_response(400)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(b"<h1>Erreur : parametres manquants.</h1>")
         else:
@@ -282,10 +412,10 @@ class _AuthCallbackHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
 
-def start_browser_auth(timeout_seconds: int = 180) -> bool:
+def start_browser_auth(timeout_seconds: int = 35) -> bool:
     """
     Démarre un serveur HTTP local temporaire et ouvre la passerelle d'autorisation web.
-    Attend que l'utilisateur valide sa licence sur le site puis enregistre le fichier local.
+    Utilise explicitement 127.0.0.1 (IPv4) pour éviter tout conflit de résolution IPv6 (::1).
     """
     try:
         server = HTTPServer(("127.0.0.1", 0), _AuthCallbackHandler)
@@ -293,7 +423,7 @@ def start_browser_auth(timeout_seconds: int = 180) -> bool:
         server.auth_data = None
         server.auth_event = threading.Event()
 
-        callback_url = f"http://localhost:{port}/callback"
+        callback_url = f"http://127.0.0.1:{port}/callback"
         auth_url = f"{AUTH_GATEWAY_URL}?app={APP_ID}&callback={callback_url}"
 
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -316,6 +446,7 @@ def start_browser_auth(timeout_seconds: int = 180) -> bool:
                 name=data.get("name", ""),
                 tier=data.get("tier", "beta_member"),
                 token=data.get("token", ""),
+                refresh_token=data.get("refresh_token", ""),
                 days_valid=OFFLINE_GRACE_DAYS,
             )
             return True
@@ -326,22 +457,300 @@ def start_browser_auth(timeout_seconds: int = 180) -> bool:
         return False
 
 
+def direct_supabase_login(email: str, password: str) -> Tuple[bool, str]:
+    """
+    Authentification directe via l'API REST de Supabase LouisCo Numérique.
+    Fonctionne sans navigateur, idéal en cas de restriction réseau ou bloqueur.
+    """
+    clean_email = (email or "").strip().lower()
+    clean_password = password or ""
+
+    if not clean_email or not clean_password:
+        return False, "Veuillez saisir votre courriel et votre mot de passe."
+
+    url = f"{SUPABASE_URL}/auth/v1/token?grant_type=password"
+    payload = json.dumps({"email": clean_email, "password": clean_password}).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"apikey": SUPABASE_ANON_KEY, "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            user = data.get("user", {})
+            token = data.get("access_token", "")
+            refresh_token = data.get("refresh_token", "")
+            user_id = user.get("id", "")
+            user_email = user.get("email", clean_email)
+            meta = user.get("user_metadata", {})
+            display_name = meta.get("full_name") or meta.get("username") or user_email.split("@")[0]
+            role = meta.get("role", "user")
+            tier = "admin" if role == "admin" else ("premium" if meta.get("is_pro") else "beta_member")
+
+            save_license(
+                user_id=user_id,
+                email=user_email,
+                name=display_name,
+                tier=tier,
+                token=token,
+                refresh_token=refresh_token,
+                days_valid=OFFLINE_GRACE_DAYS,
+            )
+            return True, f"Connexion réussie ! Bienvenue {display_name}."
+    except urllib.error.HTTPError as e:
+        try:
+            err_json = json.loads(e.read().decode("utf-8"))
+            msg = err_json.get("msg") or err_json.get("error_description") or "Courriel ou mot de passe incorrect."
+            return False, msg
+        except Exception:
+            return False, f"Erreur d'authentification ({e.code})."
+    except Exception as e:
+        return False, f"Impossible de contacter le serveur : {e}"
+
+
+def show_login_fallback_dialog(status: Dict[str, Any]) -> bool:
+    """
+    Affiche une interface Tkinter complète offrant :
+    1. Connexion automatique via le navigateur
+    2. Connexion directe par courriel et mot de passe
+    3. Collage de code d'activation
+    4. Période de grâce si disponible
+    """
+    try:
+        import tkinter as tk
+        from tkinter import ttk, messagebox
+
+        root = tk.Tk()
+        root.title("PicDJ — Activation de Licence")
+        root.geometry("480x560")
+        root.resizable(False, False)
+        root.configure(bg="#0b0f19")
+
+        root.update_idletasks()
+        w = 480
+        h = 560
+        x = (root.winfo_screenwidth() // 2) - (w // 2)
+        y = (root.winfo_screenheight() // 2) - (h // 2)
+        root.geometry(f"{w}x{h}+{x}+{y}")
+
+        success_flag = [False]
+
+        # En-tête
+        header_frame = tk.Frame(root, bg="#0b0f19", pady=12)
+        header_frame.pack(fill=tk.X)
+
+        icon_lbl = tk.Label(header_frame, text="🎵", font=("Segoe UI", 26), bg="#0b0f19", fg="#38bdf8")
+        icon_lbl.pack()
+
+        title_lbl = tk.Label(
+            header_frame,
+            text="Activation PicDJ — LouisCo Numérique",
+            font=("Segoe UI", 13, "bold"),
+            bg="#0b0f19",
+            fg="#f8fafc",
+        )
+        title_lbl.pack(pady=(2, 2))
+
+        sub_msg = status.get("message", "Connectez-vous avec votre compte membre pour déverrouiller PicDJ.")
+        status_lbl = tk.Label(
+            header_frame,
+            text=sub_msg,
+            font=("Segoe UI", 9),
+            bg="#0b0f19",
+            fg="#94a3b8",
+            wraplength=440,
+        )
+        status_lbl.pack()
+
+        # Conteneur principal
+        content_frame = tk.Frame(root, bg="#121826", padx=20, pady=12, relief=tk.FLAT)
+        content_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=(0, 10))
+
+        # OPTION 1 : BOUTON NAVIGATEUR
+        btn_nav = tk.Button(
+            content_frame,
+            text="🌐 Connexion via le navigateur (Recommandé)",
+            font=("Segoe UI", 10, "bold"),
+            bg="#0284c7",
+            fg="#ffffff",
+            activebackground="#0369a1",
+            activeforeground="#ffffff",
+            relief=tk.FLAT,
+            cursor="hand2",
+            pady=8,
+            command=lambda: _on_browser_click(),
+        )
+        btn_nav.pack(fill=tk.X, pady=(0, 8))
+
+        nav_status = tk.Label(content_frame, text="", font=("Segoe UI", 8), bg="#121826", fg="#38bdf8")
+        nav_status.pack()
+
+        # Séparateur 1
+        tk.Label(content_frame, text="— OU CONNEXION DIRECTE PAR MOT DE PASSE —", font=("Segoe UI", 8, "bold"), bg="#121826", fg="#64748b").pack(pady=4)
+
+        # Formulaire direct
+        tk.Label(content_frame, text="Courriel membre :", font=("Segoe UI", 8), bg="#121826", fg="#cbd5e1", anchor="w").pack(fill=tk.X)
+        user_email_default = status.get("user", {}).get("email", "")
+        email_entry = tk.Entry(content_frame, font=("Segoe UI", 9), bg="#1e293b", fg="#f8fafc", insertbackground="#f8fafc", relief=tk.FLAT)
+        email_entry.pack(fill=tk.X, pady=(1, 6), ipady=2)
+        if user_email_default:
+            email_entry.insert(0, user_email_default)
+
+        tk.Label(content_frame, text="Mot de passe :", font=("Segoe UI", 8), bg="#121826", fg="#cbd5e1", anchor="w").pack(fill=tk.X)
+        pass_entry = tk.Entry(content_frame, font=("Segoe UI", 9), show="•", bg="#1e293b", fg="#f8fafc", insertbackground="#f8fafc", relief=tk.FLAT)
+        pass_entry.pack(fill=tk.X, pady=(1, 6), ipady=2)
+
+        direct_msg = tk.Label(content_frame, text="", font=("Segoe UI", 8), bg="#121826", fg="#ef4444", wraplength=420)
+        direct_msg.pack()
+
+        def _on_login_click():
+            em = email_entry.get()
+            pw = pass_entry.get()
+            btn_login.config(state=tk.DISABLED, text="Connexion en cours...")
+            root.update()
+
+            ok, msg = direct_supabase_login(em, pw)
+            if ok:
+                success_flag[0] = True
+                root.destroy()
+            else:
+                btn_login.config(state=tk.NORMAL, text="✓ Déverrouiller directement")
+                direct_msg.config(text=msg, fg="#ef4444")
+
+        btn_login = tk.Button(
+            content_frame,
+            text="✓ Déverrouiller directement",
+            font=("Segoe UI", 9, "bold"),
+            bg="#10b981",
+            fg="#ffffff",
+            activebackground="#059669",
+            activeforeground="#ffffff",
+            relief=tk.FLAT,
+            cursor="hand2",
+            pady=5,
+            command=_on_login_click,
+        )
+        btn_login.pack(fill=tk.X, pady=(2, 8))
+
+        # Séparateur 2 : Code d'activation
+        tk.Label(content_frame, text="— OU CODE D'ACTIVATION DU SITE —", font=("Segoe UI", 8, "bold"), bg="#121826", fg="#64748b").pack(pady=2)
+
+        code_entry = tk.Entry(content_frame, font=("Segoe UI", 8), bg="#1e293b", fg="#94a3b8", insertbackground="#f8fafc", relief=tk.FLAT)
+        code_entry.pack(fill=tk.X, pady=(1, 4), ipady=2)
+
+        def _on_code_click():
+            cd = code_entry.get()
+            ok, msg = apply_activation_code(cd)
+            if ok:
+                success_flag[0] = True
+                root.destroy()
+            else:
+                direct_msg.config(text=msg, fg="#ef4444")
+
+        btn_code = tk.Button(
+            content_frame,
+            text="Appliquer le code d'activation",
+            font=("Segoe UI", 8),
+            bg="#334155",
+            fg="#f8fafc",
+            relief=tk.FLAT,
+            cursor="hand2",
+            command=_on_code_click,
+        )
+        btn_code.pack(fill=tk.X, pady=(0, 2))
+
+        # Option Période de grâce
+        is_grace = status.get("status") == "grace_period"
+        if is_grace:
+            grace_days = status.get("grace_remaining_days", 0)
+            btn_grace = tk.Button(
+                root,
+                text=f"⚡ Continuer avec la période de grâce ({grace_days} j restants)",
+                font=("Segoe UI", 9, "bold"),
+                bg="#0284c7",
+                fg="#f8fafc",
+                relief=tk.FLAT,
+                cursor="hand2",
+                command=lambda: _on_grace_click(),
+            )
+            btn_grace.pack(fill=tk.X, padx=20, pady=(0, 10))
+
+        def _on_grace_click():
+            success_flag[0] = True
+            root.destroy()
+
+        def _on_browser_click():
+            btn_nav.config(state=tk.DISABLED, text="En attente de validation sur le site...")
+            nav_status.config(text="Onglet ouvert sur louisconumerique.ca. Connectez-vous sur le site.")
+            root.update()
+
+            def _auth_worker():
+                res = start_browser_auth(timeout_seconds=60)
+                if res:
+                    success_flag[0] = True
+                    root.after(0, root.destroy)
+                else:
+                    root.after(0, lambda: [
+                        btn_nav.config(state=tk.NORMAL, text="🌐 Réessayer via le navigateur"),
+                        nav_status.config(text="Délai dépassé. Vous pouvez aussi vous connecter directement ci-dessous.")
+                    ])
+
+            t = threading.Thread(target=_auth_worker, daemon=True)
+            t.start()
+
+        def _on_cancel():
+            root.destroy()
+
+        root.protocol("WM_DELETE_WINDOW", _on_cancel)
+        root.mainloop()
+
+        return success_flag[0]
+    except Exception as e:
+        print(f"[PicDJ License] Erreur dialogue secours : {e}")
+        return False
+
+
 def verify_license_or_login() -> bool:
     """
     Point d'entrée principal appelé au démarrage de PicDJ.
-    1. Si la licence est valide (< 30 jours) : retourne True immédiatement (< 1 ms).
-    2. Si invalide, expirée ou falsifiée : ouvre le navigateur pour réactiver/réparer la licence.
+    1. Si licence active (< 30 jours) :
+       - Si proche de l'expiration (< 5 jours) : tente un rafraîchissement silencieux en arrière-plan.
+       - Retourne True immédiatement (< 1 ms).
+    2. Si expirée ou en période de grâce :
+       - Tente d'abord un auto-renouvellement silencieux via le refresh_token Supabase.
+       - Si le compte est actif sur le site, licence renouvelée pour 30 jours instantanément.
+    3. Si le renouvellement silencieux n'aboutit pas (ex: compte modifié, coupure réseau) :
+       - Période de grâce de 14 jours active : autorise le lancement sans bloquer le membre.
+       - Sinon, affiche le portail d'activation multi-canal.
     """
     status = get_license_status()
 
-    # Cas 1 : Licence active et valide (99% du temps) -> lancement transparent
-    if status.get("is_licensed") is True:
+    # Cas 1 : Licence active et valide (99% du temps)
+    if status.get("status") == "active":
+        # Prolongation préventive en arrière-plan si moins de 5 jours restants
+        if status.get("days_remaining", 30) <= 5:
+            threading.Thread(target=silent_refresh_license, daemon=True).start()
         return True
 
-    # Cas 2 : Licence absente, expirée ou corrompue -> auto-réparation via navigateur
-    print(f"[PicDJ] Licence requise ({status.get('status')}). Ouverture du navigateur...")
-    success = start_browser_auth()
-    return success
+    # Cas 2 : Tentative d'auto-renouvellement silencieux en tâche de fond (0.2s)
+    if status.get("status") in ("expired", "grace_period"):
+        renewed = silent_refresh_license()
+        if renewed:
+            return True
+
+    # Cas 3 : Période de grâce de 14 jours pour compte membre déjà enregistré sur ce PC
+    if status.get("status") == "grace_period":
+        grace_days = status.get("grace_remaining_days", 0)
+        print(f"[PicDJ] Période de grâce active : lancement autorisé ({grace_days} jours restants).")
+        # Tentative non bloquante de renouvellement par navigateur en arrière-plan
+        threading.Thread(target=lambda: start_browser_auth(timeout_seconds=20), daemon=True).start()
+        return True
+
+    # Cas 4 : Première activation ou expiration complète (> 14 jours)
+    # Lancement du portail complet d'activation
+    return show_login_fallback_dialog(status)
 
 
 if __name__ == "__main__":
