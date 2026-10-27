@@ -22,6 +22,8 @@ class UI:
         # initialisations pour éviter les AttributeError
         self.image_id = None
         self.tk_image = None
+        self._col_indicator_active = False
+        self._col_indicator_overwrite = False
 
         self._configurer_fenetre()
         self._creer_canvas()
@@ -291,7 +293,17 @@ class UI:
             "    2. Go to end position, press Numpad 1 to 9 to save in-point & out-point)\n"
             "Numpad 1 to 9 : Play or navigate within a saved loop.\n"
             "Numpad * : Toggle All Loops mode (sequential playback of loops 1-9).\n"
-            "Numpad . (or Delete) : Exit active loop and resume normal playback.\n\n"
+            "Numpad . (or Delete) : Exit active loop / collection and resume normal playback.\n\n"
+            
+            "=== Image Collections (Persistent Photoshoots) ===\n"
+            "Ctrl + Numpad 0 : Start / Cancel creating a persistent Collection (Images only).\n"
+            "   (1. Stand on the first image of the photoshoot and press Ctrl + Numpad 0 [shows red dot 🔴],\n"
+            "    2. Go to the last image of the photoshoot and press Numpad 0 to save the collection,\n"
+            "    * Red bulldozer 🚜 appears if the selection would overwrite an existing collection,\n"
+            "    * Press Ctrl + Numpad 0 again at any time to cancel creation mode)\n"
+            "Ctrl + Numpad 1 to 9 : Play the Collection associated with the current image\n"
+            "   (works from any image of that collection and starts from its first image).\n"
+            "Numpad . (or Delete) : Exit active Collection playback (or cancel creation).\n\n"
             
             "=== Misc ===\n"
             "I : Invert image colors (negative)\n"
@@ -354,3 +366,81 @@ class UI:
             image=self.tk_image,
             anchor="center"
         )
+        self.tag_raise_collection_indicator()
+
+    def afficher_indicateur_collection(self, enreg_actif: bool = True, ecrasement_detecte: bool = False):
+        """
+        Affiche le témoin visuel en bas à droite de l'écran :
+        - Point rouge indiquant le mode de création de collection actif (Ctrl + 0).
+        - Petit logo de bulldozer rouge 🚜 si la sélection actuelle écraserait une collection existante.
+        """
+        self._col_indicator_active = enreg_actif
+        self._col_indicator_overwrite = ecrasement_detecte
+        self._dessiner_indicateur_collection()
+
+    def masquer_indicateur_collection(self):
+        """Masque et supprime tous les indicateurs visuels de création de collection."""
+        self._col_indicator_active = False
+        self._col_indicator_overwrite = False
+        try:
+            self.canvas.delete("col_indicator")
+        except Exception:
+            pass
+
+    def _dessiner_indicateur_collection(self):
+        """Dessine ou redessine les indicateurs en bas à droite selon l'état actuel."""
+        try:
+            self.canvas.delete("col_indicator")
+        except Exception:
+            pass
+
+        if not getattr(self, "_col_indicator_active", False):
+            return
+
+        cw = max(1, self.canvas.winfo_width())
+        ch = max(1, self.canvas.winfo_height())
+        if cw <= 1 or ch <= 1:
+            cw = max(500, self.root.winfo_width())
+            ch = max(350, self.root.winfo_height())
+
+        dot_x = cw - 30
+        dot_y = ch - 30
+        r_dot = 8
+
+        # 1. Point rouge (mode création de collection actif)
+        self.canvas.create_oval(
+            dot_x - r_dot, dot_y - r_dot,
+            dot_x + r_dot, dot_y + r_dot,
+            fill="#ef4444",
+            outline="#ffffff",
+            width=2,
+            tags="col_indicator"
+        )
+
+        # 2. Bulldozer rouge si écrasement d'une collection existante détecté
+        if getattr(self, "_col_indicator_overwrite", False):
+            dozer_x = dot_x - 38
+            dozer_y = dot_y
+            r_badge = 14
+            self.canvas.create_oval(
+                dozer_x - r_badge, dozer_y - r_badge,
+                dozer_x + r_badge, dozer_y + r_badge,
+                fill="#b91c1c",
+                outline="#ffffff",
+                width=2,
+                tags="col_indicator"
+            )
+            self.canvas.create_text(
+                dozer_x, dozer_y,
+                text="🚜",
+                font=("Segoe UI Emoji", 13),
+                tags="col_indicator"
+            )
+
+        self.canvas.tag_raise("col_indicator")
+
+    def tag_raise_collection_indicator(self):
+        """Assure que les indicateurs restent visibles au premier plan au-dessus des images rendues."""
+        if getattr(self, "_col_indicator_active", False):
+            self._dessiner_indicateur_collection()
+
