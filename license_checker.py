@@ -41,6 +41,13 @@ AUTH_GATEWAY_URL = os.environ.get("LOUISCO_AUTH_URL", DEFAULT_AUTH_URL)
 OFFLINE_GRACE_DAYS = 30
 GRACE_PERIOD_TOLERANCE_DAYS = 14
 
+# ==============================================================================
+# BASCULE DU SYSTÈME DE LICENCE
+# Mettre à True pour désactiver entièrement la vérification de licence (mode gratuit).
+# Mettre à False pour réactiver le système de licence standard.
+# ==============================================================================
+DISABLE_LICENSE_CHECK = True
+
 # Configuration Supabase de LouisCo Numérique
 SUPABASE_URL = "https://xvbmbnlxbioymuvqcgoi.supabase.co"
 SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh2Ym1ibmx4YmlveW11dnFjZ29pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODcyNDg3NzEsImV4cCI6MjEwMjgyNDc3MX0.582OWk7bIAQ30SBK5I4cP99gw5xD-o7DJPsEW7b8S4A"
@@ -85,6 +92,21 @@ def get_license_status() -> Dict[str, Any]:
     Retourne is_licensed=True si la licence est valide et non expirée (< 30 jours),
     ou si elle est dans la période de grâce de 14 jours pour un compte légitime.
     """
+    if DISABLE_LICENSE_CHECK:
+        return {
+            "is_licensed": True,
+            "status": "active",
+            "message": "Système de licence désactivé (PicDJ en accès libre et gratuit).",
+            "user": {
+                "id": "free-mode",
+                "email": "gratuit@louisconumerique.ca",
+                "name": "Utilisateur PicDJ (Gratuit)",
+                "tier": "free_unlimited",
+            },
+            "expires_at": "2099-12-31T23:59:59Z",
+            "days_remaining": 99999,
+        }
+
     license_file = _get_license_file_path()
 
     if not license_file.exists():
@@ -226,6 +248,9 @@ def silent_refresh_license() -> bool:
     Tente de renouveler silencieusement la licence locale via le refresh_token Supabase.
     Si le compte est toujours actif sur le site, la licence est prolongée de 30 jours sans popup.
     """
+    if DISABLE_LICENSE_CHECK:
+        return True
+
     license_file = _get_license_file_path()
     if not license_file.exists():
         return False
@@ -417,6 +442,9 @@ def start_browser_auth(timeout_seconds: int = 35) -> bool:
     Démarre un serveur HTTP local temporaire et ouvre la passerelle d'autorisation web.
     Utilise explicitement 127.0.0.1 (IPv4) pour éviter tout conflit de résolution IPv6 (::1).
     """
+    if DISABLE_LICENSE_CHECK:
+        return True
+
     try:
         server = HTTPServer(("127.0.0.1", 0), _AuthCallbackHandler)
         port = server.server_address[1]
@@ -518,6 +546,17 @@ def show_login_fallback_dialog(status: Dict[str, Any]) -> bool:
     3. Collage de code d'activation
     4. Période de grâce si disponible
     """
+    if DISABLE_LICENSE_CHECK:
+        try:
+            from tkinter import messagebox
+            messagebox.showinfo(
+                "Compte & Licence PicDJ",
+                "Le système de licence est actuellement désactivé.\nPicDJ fonctionne en accès libre et gratuit.",
+            )
+        except Exception:
+            pass
+        return True
+
     try:
         import tkinter as tk
         from tkinter import ttk, messagebox
@@ -725,6 +764,9 @@ def verify_license_or_login() -> bool:
        - Période de grâce de 14 jours active : autorise le lancement sans bloquer le membre.
        - Sinon, affiche le portail d'activation multi-canal.
     """
+    if DISABLE_LICENSE_CHECK:
+        return True
+
     status = get_license_status()
 
     # Cas 1 : Licence active et valide (99% du temps)

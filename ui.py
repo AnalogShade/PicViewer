@@ -291,19 +291,20 @@ class UI:
             "Numpad 0 (or Insert) : Arm a loop recording (Image Range or Video Sub-segment).\n"
             "   (1. For Video: Go to start position, press Numpad 0,\n"
             "    2. Go to end position, press Numpad 1 to 9 to save in-point & out-point)\n"
-            "Numpad 1 to 9 : Play or navigate within a saved loop.\n"
+            "Numpad 1 to 9 : Play, switch between, or navigate within saved loops (including Collection loops 1 to 9).\n"
             "Numpad * : Toggle All Loops mode (sequential playback of loops 1-9).\n"
             "Numpad . (or Delete) : Exit active loop / collection and resume normal playback.\n\n"
             
             "=== Image Collections (Persistent Photoshoots) ===\n"
-            "Ctrl + Numpad 0 : Start / Cancel creating a persistent Collection (Images only).\n"
-            "   (1. Stand on the first image of the photoshoot and press Ctrl + Numpad 0 [shows red dot 🔴],\n"
-            "    2. Go to the last image of the photoshoot and press Numpad 0 to save the collection,\n"
-            "    * Red bulldozer 🚜 appears if the selection would overwrite an existing collection,\n"
-            "    * Press Ctrl + Numpad 0 again at any time to cancel creation mode)\n"
-            "Ctrl + Numpad 1 to 9 : Play the Collection associated with the current image\n"
-            "   (works from any image of that collection and starts from its first image).\n"
-            "Numpad . (or Delete) : Exit active Collection playback (or cancel creation).\n\n"
+            "Ctrl + Numpad 0 (or Ctrl + 0) : Start or Cancel creating a Collection.\n"
+            "   Step 1 : Stand on the first image and press Ctrl + 0 [shows red dot 🔴].\n"
+            "   Step 2 : Navigate to the last image of the photoshoot.\n"
+            "   Step 3 : Press 0 (or Numpad 0 alone) to CONFIRM and SAVE the collection.\n"
+            "   * Cancel : Press Ctrl + 0 again at any time (or '.') to CANCEL creation.\n"
+            "   * Overwrite warning : Red bulldozer 🚜 appears if selecting over an existing collection.\n"
+            "Ctrl + Numpad 1 to 9 : Associate current image's Collection to loop slot 1-9 & play it.\n"
+            "Numpad 1 to 9 : Play or switch to any saved loop / collection (1 to 9).\n"
+            "Numpad . (or Delete) : Exit active loop / Collection playback.\n\n"
             
             "=== Misc ===\n"
             "I : Invert image colors (negative)\n"
@@ -419,9 +420,9 @@ class UI:
 
         # 2. Bulldozer rouge si écrasement d'une collection existante détecté
         if getattr(self, "_col_indicator_overwrite", False):
-            dozer_x = dot_x - 38
+            dozer_x = dot_x - 42
             dozer_y = dot_y
-            r_badge = 14
+            r_badge = 16
             self.canvas.create_oval(
                 dozer_x - r_badge, dozer_y - r_badge,
                 dozer_x + r_badge, dozer_y + r_badge,
@@ -433,7 +434,8 @@ class UI:
             self.canvas.create_text(
                 dozer_x, dozer_y,
                 text="🚜",
-                font=("Segoe UI Emoji", 13),
+                font=("Segoe UI Emoji", 14),
+                fill="#ffffff",
                 tags="col_indicator"
             )
 

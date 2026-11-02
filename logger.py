@@ -48,6 +48,24 @@ class PicDjLogger:
         except Exception as e:
             print(f"[PicDjLogger] Erreur initialisation logger: {e}")
 
+    def info(self, msg: str):
+        if getattr(self, "logger", None):
+            self.logger.info(msg)
+        else:
+            print(msg)
+
+    def warning(self, msg: str):
+        if getattr(self, "logger", None):
+            self.logger.warning(msg)
+        else:
+            print(f"[WARNING] {msg}")
+
+    def error(self, msg: str):
+        if getattr(self, "logger", None):
+            self.logger.error(msg)
+        else:
+            print(f"[ERROR] {msg}")
+
     def _redirect_outputs(self):
         """Redirige sys.stdout et sys.stderr vers le logger et la console originale."""
         class StreamToLogger:
