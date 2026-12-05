@@ -6,6 +6,9 @@ import hashlib
 import tempfile
 from pathlib import Path
 
+from video_audio import VideoAudioOutput
+
+
 class VideoHandler:
     def __init__(self, root, ui, image_handler):
         self.root = root
@@ -22,10 +25,12 @@ class VideoHandler:
             "--no-video-title-show",
             "--no-osd",
             "--no-stats",
+            "--no-spdif",
             "--vout=direct3d9",
             "--avcodec-hw=dxva2"
         )
         self.player = self.vlc_instance.media_player_new()
+        self._audio_output = VideoAudioOutput(self.vlc_instance, self.player)
         
         # Attacher l'événement natif de fin de lecture VLC
         self.event_manager = self.player.event_manager()
@@ -137,10 +142,7 @@ class VideoHandler:
                 media = self.vlc_instance.media_new(str(path), *opts)
 
             self.player.set_media(media)
-
-            # Configurer volume et mute
-            self.player.audio_set_volume(int(self.video_volume * 100))
-            self.player.audio_set_mute(self.video_muted)
+            self._audio_output.prepare(self.video_volume, self.video_muted)
 
             # Déclencher la lecture native
             self.player.play()
@@ -198,7 +200,8 @@ class VideoHandler:
 
             key_str = f"pp_{path.resolve()}_{s_val}_{e_val}_{st.st_mtime}_{st.st_size}"
             key_hash = hashlib.md5(key_str.encode("utf-8")).hexdigest()
-            output_path = self._cache_dir / f"pp_{key_hash}.mp4"
+            # Les anciens fichiers pouvaient provenir du repli silencieux de FFmpeg.
+            output_path = self._cache_dir / f"pp_v2_{key_hash}.mp4"
 
             if output_path.exists() and output_path.stat().st_size > 0:
                 self._pingpong_cache[cache_key] = output_path
@@ -208,60 +211,62 @@ class VideoHandler:
                 return
 
             def _worker():
+                render_path = None
                 try:
-                    # Filtre complexe Boomerang :
-                    # Aller normal + Retour inversé sans l'image de début ni de fin pour éliminer l'image double
-                    filter_complex = (
+                    try:
+                        probe = subprocess.run(
+                            ["ffprobe", "-v", "error", "-select_streams", "a:0",
+                             "-show_entries", "stream=index", "-of", "csv=p=0", str(path)],
+                            capture_output=True,
+                        )
+                        video_only = probe.returncode == 0 and not probe.stdout.strip()
+                    except FileNotFoundError:
+                        video_only = False
+
+                    # Aller-retour sans répétition des images aux extrémités.
+                    video_filter = (
                         "[0:v]split=2[fwd][to_rev];"
                         "[to_rev]trim=start_frame=1,reverse,trim=start_frame=1[rev];"
-                        "[fwd][rev]concat=n=2:v=1:a=0[outv];"
-                        "[0:a]asplit=2[afwd][ato_rev];"
+                        "[fwd][rev]concat=n=2:v=1:a=0[outv]"
+                    )
+                    audio_filter = (
+                        ";[0:a:0]asplit=2[afwd][ato_rev];"
                         "[ato_rev]areverse[arev];"
                         "[afwd][arev]concat=n=2:v=0:a=1[outa]"
                     )
+                    with tempfile.NamedTemporaryFile(dir=self._cache_dir, suffix=".mp4", delete=False) as tmp:
+                        render_path = Path(tmp.name)
+
                     cmd = ["ffmpeg", "-y"]
                     if s_val is not None and e_val is not None:
                         cmd.extend(["-ss", f"{s_val:.3f}", "-to", f"{e_val:.3f}"])
                     cmd.extend([
                         "-i", str(path),
-                        "-filter_complex", filter_complex,
-                        "-map", "[outv]", "-map", "[outa]",
+                        "-filter_complex", video_filter if video_only else video_filter + audio_filter,
+                        "-map", "[outv]",
                         "-c:v", "libx264",
                         "-preset", "ultrafast",
                         "-crf", "22",
-                        "-c:a", "aac",
-                        str(output_path)
                     ])
+                    if not video_only:
+                        cmd.extend(["-map", "[outa]", "-c:a", "aac"])
+                    cmd.append(str(render_path))
                     res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    if res.returncode != 0 or not output_path.exists() or output_path.stat().st_size == 0:
-                        # Repli silencieux sans audio si le flux audio pose problème
-                        fallback_filter = (
-                            "[0:v]split=2[fwd][to_rev];"
-                            "[to_rev]trim=start_frame=1,reverse,trim=start_frame=1[rev];"
-                            "[fwd][rev]concat=n=2:v=1:a=0[outv]"
-                        )
-                        cmd_fallback = ["ffmpeg", "-y"]
-                        if s_val is not None and e_val is not None:
-                            cmd_fallback.extend(["-ss", f"{s_val:.3f}", "-to", f"{e_val:.3f}"])
-                        cmd_fallback.extend([
-                            "-i", str(path),
-                            "-filter_complex", fallback_filter,
-                            "-map", "[outv]", "-an",
-                            "-c:v", "libx264",
-                            "-preset", "ultrafast",
-                            "-crf", "22",
-                            str(output_path)
-                        ])
-                        subprocess.run(cmd_fallback, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if res.returncode != 0 or render_path.stat().st_size == 0:
+                        print(f"[VideoHandler] Génération Ping-Pong impossible pour {path.name}. Lecture originale conservée.")
+                        return
 
-                    if output_path.exists() and output_path.stat().st_size > 0:
-                        self._pingpong_cache[cache_key] = output_path
-                        if self.current_path == path and getattr(self, "ping_pong_active", False):
-                            self.pingpong_media_path = output_path
-                            print(f"[VideoHandler] Flux Ping-Pong sans couture prêt : {output_path.name}")
-                            self.root.after(0, self._load_pingpong_media)
+                    render_path.replace(output_path)
+                    self._pingpong_cache[cache_key] = output_path
+                    if self.current_path == path and getattr(self, "ping_pong_active", False):
+                        self.pingpong_media_path = output_path
+                        print(f"[VideoHandler] Flux Ping-Pong sans couture prêt : {output_path.name}")
+                        self.root.after(0, self._load_pingpong_media)
                 except Exception as err:
                     print(f"[VideoHandler] Erreur génération Ping-Pong: {err}")
+                finally:
+                    if render_path is not None:
+                        render_path.unlink(missing_ok=True)
 
             t = threading.Thread(target=_worker, daemon=True)
             t.start()
@@ -280,8 +285,7 @@ class VideoHandler:
             opts = [":file-caching=300", ":network-caching=300", ":no-sub-autodetect-file", ":input-repeat=65535"]
             media = self.vlc_instance.media_new(str(self.pingpong_media_path), *opts)
             self.player.set_media(media)
-            self.player.audio_set_volume(int(self.video_volume * 100))
-            self.player.audio_set_mute(self.video_muted)
+            self._audio_output.prepare(self.video_volume, self.video_muted)
             self.player.play()
             self._planifier_neutralisation()
 
@@ -587,6 +591,12 @@ class VideoHandler:
         if not self.is_playing or not self.current_path:
             return
 
+        if not self.is_paused:
+            try:
+                self._audio_output.check(self.video_volume, self.video_muted)
+            except (NameError, OSError, vlc.VLCException) as error:
+                print(f"[Audio vidéo] Erreur de récupération de la sortie : {error}")
+
         now = time.time()
         elapsed = now - getattr(self, "_video_start_time", 0.0)
         # Sécurité : ne vérifier la fin que si la vidéo a tourné depuis au moins 250 ms
@@ -796,6 +806,8 @@ class VideoHandler:
             self.fermer()
         except Exception:
             pass
+        if hasattr(self, "_audio_output"):
+            self._audio_output.close()
 
     def __del__(self):
         self.detruire()
