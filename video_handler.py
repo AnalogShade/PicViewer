@@ -1,12 +1,12 @@
 import vlc
 import time
-import subprocess
 import threading
-import hashlib
 import tempfile
+from concurrent.futures import Future
 from pathlib import Path
 
 from video_audio import VideoAudioOutput
+from video_pingpong import PingPongStream, pingpong_cache_path, prepare_pingpong_clip
 
 
 class VideoHandler:
@@ -47,12 +47,12 @@ class VideoHandler:
         self.loop_end_time = None    # sec
         self.loop_entire_video = False # Répétition en boucle de la vidéo entière (Touche 0 du haut)
         
-        # Mode Ping-Pong vidéo (Aller-retour en boucle sans couture)
         self.ping_pong_active = False
         self.video_direction = 1       # 1: Avant, -1: Arrière
-        self.pingpong_media_path = None
-        self._is_playing_pingpong_media = False
-        self._pingpong_cache = {}
+        self._pingpong_clip = None
+        self._pingpong_stream = None
+        self._pingpong_jobs = {}
+        self._pingpong_after_id = None
         self._cache_dir = Path(tempfile.gettempdir()) / "picdj_video_cache"
         try:
             self._cache_dir.mkdir(parents=True, exist_ok=True)
@@ -74,7 +74,7 @@ class VideoHandler:
         video_exts = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".ogv"}
         return path.suffix.lower() in video_exts
 
-    def charger_video(self, path: Path, loop: bool = None, start_time: float = None, stop_time: float = None, resume_time: float = None):
+    def charger_video(self, path: Path, loop: bool = None, start_time: float = None, stop_time: float = None, resume_time: float = None, *, start_paused: bool = False):
         """Ouvre et initialise la vidéo dans le Canvas Tkinter via VLC de manière fluide, native et sécurisée."""
         if not path or not path.exists():
             return
@@ -86,27 +86,22 @@ class VideoHandler:
             should_loop = True
 
         self._stop_loop_timer()
+        self._cancel_pingpong_preparation()
+        if self.current_path != path:
+            self.duration = 0.0
         self.current_path = path
-        old_dur = getattr(self, "duration", 0.0)
-        self.duration = old_dur if old_dur > 0 else 0.0
         self.current_time = resume_time if resume_time is not None else (s_t if s_t is not None else 0.0)
         self.video_direction = 1
-        self.pingpong_media_path = None
-        self._is_playing_pingpong_media = False
         self._video_start_time = time.time()
         self._vlc_ended_flag = False
         self._last_seen_playback_ms = None
         self._highest_seen_playback_ms = 0
         self._last_seen_playback_time = time.time()
 
-        # Si le mode ping-pong est actif, préparer le flux monolithique boomerang
-        if getattr(self, "ping_pong_active", False):
-            self._prepare_pingpong_video(path, s_t, e_t)
-
         try:
             # 1. Arrêt propre du décodage précédent pour libérer les surfaces Direct3D
             try:
-                self.player.stop()
+                self._stop_player()
             except Exception:
                 pass
 
@@ -129,7 +124,7 @@ class VideoHandler:
 
             # 4. Récupérer le média avec les options natives de boucle / streaming
             media = None
-            if hasattr(self.root, "mcm") and self.root.mcm:
+            if not start_paused and hasattr(self.root, "mcm") and self.root.mcm:
                 media = self.root.mcm.get_vlc_media(path, loop=True, start_time=s_t, stop_time=e_t)
             if media is None:
                 opts = [":file-caching=300", ":network-caching=300", ":no-sub-autodetect-file"]
@@ -139,6 +134,8 @@ class VideoHandler:
                     opts.append(f":start-time={s_t:.3f}")
                 if e_t is not None and e_t > 0:
                     opts.append(f":stop-time={e_t:.3f}")
+                if start_paused:
+                    opts.append(":start-paused")
                 media = self.vlc_instance.media_new(str(path), *opts)
 
             self.player.set_media(media)
@@ -147,7 +144,7 @@ class VideoHandler:
             # Déclencher la lecture native
             self.player.play()
             self.is_playing = True
-            self.is_paused = False
+            self.is_paused = start_paused
 
             # Reprise à la position demandée sans altérer la boucle native
             if resume_time is not None and resume_time > 0:
@@ -156,7 +153,9 @@ class VideoHandler:
                     self.player.set_time(seek_ms)
                 except Exception:
                     pass
-                def _do_resume(target=seek_ms):
+                def _do_resume(target=seek_ms, started=self._video_start_time):
+                    if self._video_start_time != started or self.current_path != path:
+                        return
                     try:
                         self.player.set_time(target)
                     except Exception:
@@ -175,142 +174,115 @@ class VideoHandler:
                 self.duration = float(dur_ms / 1000.0)
 
             self._update_title(self.current_time)
+            if self.ping_pong_active:
+                self._prepare_pingpong_video(path, s_t, e_t)
             print(f"[VideoHandler VLC] Chargé : {path.name} (Boucle={should_loop}, PingPong={getattr(self, 'ping_pong_active', False)})")
         except Exception as e:
             print(f"[VideoHandler VLC] Erreur chargement : {e}")
 
-    def _prepare_pingpong_video(self, path: Path, start_time: float = None, stop_time: float = None):
-        """Génère en arrière-plan la version Ping-Pong sans couture du segment vidéo via FFmpeg avec mise en cache."""
-        if not path or not path.exists():
+    def _prepare_pingpong_video(self, path, start_time=None, stop_time=None):
+        self._cancel_pingpong_preparation()
+        try:
+            cache_path = pingpong_cache_path(self._cache_dir, path, start_time, stop_time)
+        except OSError as error:
+            self._pingpong_error(error)
             return
 
-        try:
-            s_val = round(start_time, 2) if start_time is not None else None
-            e_val = round(stop_time, 2) if stop_time is not None else None
-            st = path.stat()
-            cache_key = (str(path.resolve()), s_val, e_val, st.st_mtime, st.st_size)
+        self._pingpong_jobs = {
+            key: job for key, job in self._pingpong_jobs.items() if not job.done()
+        }
+        job = self._pingpong_jobs.get(cache_path)
+        if job is None:
+            job = Future()
+            self._pingpong_jobs[cache_path] = job
 
-            if cache_key in self._pingpong_cache:
-                cached_p = self._pingpong_cache[cache_key]
-                if cached_p and cached_p.exists() and cached_p.stat().st_size > 0:
-                    self.pingpong_media_path = cached_p
-                    if self.ping_pong_active and not self._is_playing_pingpong_media:
-                        self.root.after(0, self._load_pingpong_media)
-                    return
-
-            key_str = f"pp_{path.resolve()}_{s_val}_{e_val}_{st.st_mtime}_{st.st_size}"
-            key_hash = hashlib.md5(key_str.encode("utf-8")).hexdigest()
-            # Les anciens fichiers pouvaient provenir du repli silencieux de FFmpeg.
-            output_path = self._cache_dir / f"pp_v2_{key_hash}.mp4"
-
-            if output_path.exists() and output_path.stat().st_size > 0:
-                self._pingpong_cache[cache_key] = output_path
-                self.pingpong_media_path = output_path
-                if self.ping_pong_active and not self._is_playing_pingpong_media:
-                    self.root.after(0, self._load_pingpong_media)
-                return
-
-            def _worker():
-                render_path = None
+            def render():
                 try:
-                    try:
-                        probe = subprocess.run(
-                            ["ffprobe", "-v", "error", "-select_streams", "a:0",
-                             "-show_entries", "stream=index", "-of", "csv=p=0", str(path)],
-                            capture_output=True,
-                        )
-                        video_only = probe.returncode == 0 and not probe.stdout.strip()
-                    except FileNotFoundError:
-                        video_only = False
+                    job.set_result(prepare_pingpong_clip(path, start_time, stop_time, cache_path))
+                except Exception as error:
+                    job.set_exception(error)
 
-                    # Aller-retour sans répétition des images aux extrémités.
-                    video_filter = (
-                        "[0:v]split=2[fwd][to_rev];"
-                        "[to_rev]trim=start_frame=1,reverse,trim=start_frame=1[rev];"
-                        "[fwd][rev]concat=n=2:v=1:a=0[outv]"
-                    )
-                    audio_filter = (
-                        ";[0:a:0]asplit=2[afwd][ato_rev];"
-                        "[ato_rev]areverse[arev];"
-                        "[afwd][arev]concat=n=2:v=0:a=1[outa]"
-                    )
-                    with tempfile.NamedTemporaryFile(dir=self._cache_dir, suffix=".mp4", delete=False) as tmp:
-                        render_path = Path(tmp.name)
+            threading.Thread(target=render, daemon=True).start()
 
-                    cmd = ["ffmpeg", "-y"]
-                    if s_val is not None and e_val is not None:
-                        cmd.extend(["-ss", f"{s_val:.3f}", "-to", f"{e_val:.3f}"])
-                    cmd.extend([
-                        "-i", str(path),
-                        "-filter_complex", video_filter if video_only else video_filter + audio_filter,
-                        "-map", "[outv]",
-                        "-c:v", "libx264",
-                        "-preset", "ultrafast",
-                        "-crf", "22",
-                    ])
-                    if not video_only:
-                        cmd.extend(["-map", "[outa]", "-c:a", "aac"])
-                    cmd.append(str(render_path))
-                    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    if res.returncode != 0 or render_path.stat().st_size == 0:
-                        print(f"[VideoHandler] Génération Ping-Pong impossible pour {path.name}. Lecture originale conservée.")
-                        return
+        self._pingpong_after_id = self.root.after(50, self._check_pingpong_preparation, job)
 
-                    render_path.replace(output_path)
-                    self._pingpong_cache[cache_key] = output_path
-                    if self.current_path == path and getattr(self, "ping_pong_active", False):
-                        self.pingpong_media_path = output_path
-                        print(f"[VideoHandler] Flux Ping-Pong sans couture prêt : {output_path.name}")
-                        self.root.after(0, self._load_pingpong_media)
-                except Exception as err:
-                    print(f"[VideoHandler] Erreur génération Ping-Pong: {err}")
-                finally:
-                    if render_path is not None:
-                        render_path.unlink(missing_ok=True)
-
-            t = threading.Thread(target=_worker, daemon=True)
-            t.start()
-        except Exception as e:
-            print(f"[VideoHandler] Erreur _prepare_pingpong_video: {e}")
-
-    def _load_pingpong_media(self):
-        """Bascule VLC sur le flux monolithique Ping-Pong avec répétition native 65535 (0 ms)."""
-        if not self.ping_pong_active or not self.pingpong_media_path or not self.pingpong_media_path.exists():
+    def _check_pingpong_preparation(self, job):
+        self._pingpong_after_id = None
+        if not job.done():
+            self._pingpong_after_id = self.root.after(50, self._check_pingpong_preparation, job)
             return
-        seg_duration = (self.loop_end_time - self.loop_start_time) if (self.loop_start_time is not None and self.loop_end_time is not None) else self.duration
-        rel_t = max(0.0, min(seg_duration, self.current_time - (self.loop_start_time or 0.0))) if seg_duration > 0 else 0.0
-
         try:
-            # Ne JAMAIS ajouter :start-time ici car cela redéfinit le point d'entrée permanent de boucle
-            opts = [":file-caching=300", ":network-caching=300", ":no-sub-autodetect-file", ":input-repeat=65535"]
-            media = self.vlc_instance.media_new(str(self.pingpong_media_path), *opts)
-            self.player.set_media(media)
+            self._pingpong_clip = job.result()
+        except Exception as error:
+            self._pingpong_error(error)
+            return
+        if self.is_playing:
+            self._load_pingpong_media()
+
+    def _cancel_pingpong_preparation(self):
+        if self._pingpong_after_id is not None:
+            self.root.after_cancel(self._pingpong_after_id)
+            self._pingpong_after_id = None
+        self._pingpong_clip = None
+
+    def _load_pingpong_media(self, source_time=None):
+        if source_time is None:
+            source_time = self.current_time
+        try:
+            self._stop_player()
+            self._pingpong_stream = PingPongStream(
+                self.vlc_instance, self._pingpong_clip, source_time, self.is_paused,
+            )
+            self.player.set_media(self._pingpong_stream.media)
             self._audio_output.prepare(self.video_volume, self.video_muted)
-            self.player.play()
-            self._planifier_neutralisation()
-
-            if rel_t > 0.05:
-                seek_ms = int(rel_t * 1000.0)
-                try:
-                    self.player.set_time(seek_ms)
-                except Exception:
-                    pass
-                def _do_pingpong_seek(target=seek_ms):
-                    try:
-                        self.player.set_time(target)
-                    except Exception:
-                        pass
-                self.root.after(40, _do_pingpong_seek)
-
-            self._is_playing_pingpong_media = True
-            self.video_direction = 1
+            self._vlc_ended_flag = False
             self._video_start_time = time.time()
-            self.is_playing = True
-            self.is_paused = False
-            self._start_loop_timer()
+            if self.player.play() == -1:
+                raise RuntimeError("LibVLC n'a pas démarré le flux ping-pong.")
+        except Exception as error:
+            self._pingpong_error(error, restore=True)
+            return
+
+        self.current_time = self._pingpong_clip.start + self._pingpong_stream.phase
+        self.video_direction = 1
+        self._planifier_neutralisation()
+        self._start_loop_timer()
+        self._update_title(self.current_time)
+
+    def _stop_player(self):
+        stream = self._pingpong_stream
+        if stream is None:
+            self.player.stop()
+            return
+        stream.terminate()
+        self.player.stop()
+        self.player.set_media(None)
+        stream.close()
+        self._pingpong_stream = None
+
+    def _update_pingpong_time(self):
+        elapsed_ms = self.player.get_time()
+        if elapsed_ms >= 0:
+            stream = self._pingpong_stream
+            period = stream.clip.period
+            position = (stream.phase + elapsed_ms / 1000.0) % period
+            self.video_direction = 1 if position <= period / 2 else -1
+            self.current_time = stream.clip.start + min(position, period - position)
+
+    def _restore_original_video(self):
+        self.charger_video(
+            self.current_path, resume_time=self.current_time, start_paused=self.is_paused,
+        )
+
+    def _pingpong_error(self, error, *, restore=False):
+        print(f"[VideoHandler] Erreur ping-pong : {error}")
+        self._cancel_pingpong_preparation()
+        self.ping_pong_active = False
+        self.video_direction = 1
+        if restore:
+            self._restore_original_video()
+        else:
             self._update_title(self.current_time)
-        except Exception as e:
-            print(f"[VideoHandler] Erreur _load_pingpong_media: {e}")
 
     def _planifier_neutralisation(self):
         """
@@ -408,18 +380,20 @@ class VideoHandler:
             return
         self.is_playing = True
         self.is_paused = False
+        if self.ping_pong_active and self._pingpong_clip is not None and self._pingpong_stream is None:
+            self._load_pingpong_media()
+            return
         self.player.play()
         self._start_loop_timer()
 
     def pause_playback(self):
         """Met la lecture en pause."""
         self.is_paused = True
-        self.player.pause()
+        self.player.set_pause(1)
 
     def unpause_playback(self):
         """Reprend la lecture."""
-        self.is_paused = False
-        self.player.play()
+        self.start_playback()
 
     def stop_playback(self):
         """Arrête la lecture."""
@@ -427,7 +401,7 @@ class VideoHandler:
         self.is_paused = False
         self._stop_loop_timer()
         try:
-            self.player.stop()
+            self._stop_player()
         except Exception:
             pass
 
@@ -436,13 +410,8 @@ class VideoHandler:
         if not self.current_path:
             return
         self._last_seek_time = time.time()
-        if getattr(self, "_is_playing_pingpong_media", False):
-            seg_duration = (self.loop_end_time - self.loop_start_time) if (self.loop_start_time is not None and self.loop_end_time is not None) else self.duration
-            rel_t = max(0.0, min(seg_duration, time_sec - (self.loop_start_time or 0.0))) if seg_duration > 0 else 0.0
-            self.player.set_time(int(rel_t * 1000.0))
-            self.video_direction = 1
-            self.current_time = time_sec
-            self._update_title(time_sec)
+        if self._pingpong_stream is not None:
+            self._load_pingpong_media(time_sec)
             return
         ms = int(time_sec * 1000.0)
         self.player.set_time(ms)
@@ -456,10 +425,6 @@ class VideoHandler:
         self.loop_start_time = start_sec
         self.loop_end_time = end_sec
         self.video_direction = 1
-        self._is_playing_pingpong_media = False
-        self.pingpong_media_path = None
-        if getattr(self, "ping_pong_active", False) and self.current_path:
-            self._prepare_pingpong_video(self.current_path, start_sec, end_sec)
         if self.current_path:
             self.charger_video(self.current_path, loop=True, start_time=start_sec, stop_time=end_sec)
 
@@ -482,8 +447,9 @@ class VideoHandler:
         # Mise à jour immédiate du titre pour refléter l'état de la boucle
         self._update_title(self.current_time)
 
-        # Si aucune vidéo n'est en cours de lecture, recharger avec le nouvel état
-        if not getattr(self, "is_playing", False) and self.current_path:
+        if self._pingpong_stream is not None:
+            self._restore_original_video()
+        elif not self.is_playing and self.current_path:
             self.charger_video(self.current_path, loop=self.loop_entire_video)
 
         return self.loop_entire_video
@@ -494,22 +460,18 @@ class VideoHandler:
         self.loop_start_time = None
         self.loop_end_time = None
         self.video_direction = 1
-        self._is_playing_pingpong_media = False
-        self.pingpong_media_path = None
-        if had_bounds and self.current_path and not getattr(self, "loop_entire_video", False):
-            cur_t = self.current_time
-            self.charger_video(self.current_path, loop=False, resume_time=cur_t)
+        if self.current_path and (self._pingpong_stream is not None or (had_bounds and not self.loop_entire_video)):
+            self._restore_original_video()
 
     def set_ping_pong(self, active: bool, reload_if_needed: bool = True):
         """Active ou désactive le mode ping-pong vidéo."""
         self.ping_pong_active = bool(active)
         if not self.ping_pong_active:
-            if getattr(self, "_is_playing_pingpong_media", False):
-                self._is_playing_pingpong_media = False
+            self._cancel_pingpong_preparation()
+            if self._pingpong_stream is not None:
+                self._update_pingpong_time()
                 if reload_if_needed and self.current_path:
-                    cur_t = self.current_time
-                    loop_on = getattr(self, "loop_entire_video", False) or (self.loop_start_time is not None and self.loop_end_time is not None)
-                    self.charger_video(self.current_path, loop=loop_on, start_time=self.loop_start_time, stop_time=self.loop_end_time, resume_time=cur_t)
+                    self._restore_original_video()
             self.video_direction = 1
             self._update_title(self.current_time)
         else:
@@ -539,8 +501,7 @@ class VideoHandler:
         if (now - getattr(self, "_video_start_time", 0.0)) < 0.15:
             return
 
-        # Si le flux monolithique Ping-Pong est actif, il boucle nativement (0 ms)
-        if getattr(self, "_is_playing_pingpong_media", False):
+        if self._pingpong_stream is not None:
             return
 
 
@@ -602,31 +563,16 @@ class VideoHandler:
         # Sécurité : ne vérifier la fin que si la vidéo a tourné depuis au moins 250 ms
         can_end = elapsed >= 0.25
 
-        # 0. Si le flux monolithique Ping-Pong est en cours de lecture
-        if getattr(self, "_is_playing_pingpong_media", False) and getattr(self, "ping_pong_active", False):
+        if self._pingpong_stream is not None:
             try:
-                ms = self.player.get_time()
-                if ms > 0:
-                    elapsed = float(ms / 1000.0)
-                    seg_duration = (self.loop_end_time - self.loop_start_time) if (self.loop_start_time is not None and self.loop_end_time is not None) else self.duration
-                    if seg_duration <= 0:
-                        total_len = self.player.get_length()
-                        if total_len > 0:
-                            self.duration = float(total_len / 2000.0)
-                            seg_duration = self.duration
-                    if seg_duration > 0:
-                        cycle_pos = elapsed % (2.0 * seg_duration)
-                        if cycle_pos <= seg_duration:
-                            self.video_direction = 1
-                            self.current_time = (self.loop_start_time or 0.0) + cycle_pos
-                        else:
-                            self.video_direction = -1
-                            rev_elapsed = cycle_pos - seg_duration
-                            base_end = self.loop_end_time if self.loop_end_time is not None else self.duration
-                            self.current_time = max((self.loop_start_time or 0.0), base_end - rev_elapsed)
+                if not self.ping_pong_active:
+                    self._restore_original_video()
+                    return
+                if can_end and self.player.get_state() in (vlc.State.Ended, vlc.State.Stopped, vlc.State.Error):
+                    self._pingpong_error("Le flux FFmpeg s'est interrompu.", restore=True)
+                    return
+                self._update_pingpong_time()
                 self._update_title(self.current_time)
-            except Exception:
-                pass
             finally:
                 if self.is_playing and self.current_path and self._loop_timer_id is None:
                     self._loop_timer_id = self.root.after(50, self._check_loop_status)
@@ -788,11 +734,10 @@ class VideoHandler:
         self.is_paused = False
         self.video_direction = 1
         self.ping_pong_active = False
-        self._is_playing_pingpong_media = False
-        self.pingpong_media_path = None
+        self._cancel_pingpong_preparation()
         self._stop_loop_timer()
         try:
-            self.player.stop()
+            self._stop_player()
         except Exception:
             pass
         self.current_path = None

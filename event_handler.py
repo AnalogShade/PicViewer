@@ -843,7 +843,7 @@ class EventHandler:
         if not self.liste.image_list:
             return
 
-        # Si le mode Ping-Pong est actif sur la vidéo, ne jamais changer de média (le flux monolithique boucle nativement)
+        # En ping-pong vidéo, le flux continu garde le média courant.
         if self.liste.is_current_video() and getattr(self, "vh", None) and getattr(self.vh, "ping_pong_active", False):
             return
 
