@@ -24,6 +24,7 @@ class UI:
         self.tk_image = None
         self._col_indicator_active = False
         self._col_indicator_overwrite = False
+        self._col_video_indicator = None
 
         self._configurer_fenetre()
         self._creer_canvas()
@@ -287,24 +288,20 @@ class UI:
             "L : Toggle sublist playback\n\n"
             
             "=== Media Loops (Numpad) ===\n"
-            "0 (Top Row) : Toggle infinite loop playback for videos (repeats video; persists across video changes)\n"
-            "Numpad 0 (or Insert) : Arm a loop recording (Image Range or Video Sub-segment).\n"
-            "   (1. For Video: Go to start position, press Numpad 0,\n"
-            "    2. Go to end position, press Numpad 1 to 9 to save in-point & out-point)\n"
+            "0 (Top Row) toggles single-video repeat during normal playback.\n"
+            "On the first image or video, press Numpad 0 and choose a slot with Numpad 1–9.\n"
+            "Go to the last file of the same type and press the same number to start the loop.\n"
+            "A video loop plays each video in the range to the end and then starts again.\n"
             "Numpad 1 to 9 : Play, switch between, or navigate within saved loops (including Collection loops 1 to 9).\n"
             "Numpad * : Toggle All Loops mode (sequential playback of loops 1-9).\n"
             "Numpad . (or Delete) : Exit active loop / collection and resume normal playback.\n\n"
             
-            "=== Image Collections (Persistent Photoshoots) ===\n"
-            "Ctrl + Numpad 0 (or Ctrl + 0) : Start or Cancel creating a Collection.\n"
-            "   Step 1 : Stand on the first image and press Ctrl + 0 [shows red dot 🔴].\n"
-            "   Step 2 : Navigate to the last image of the photoshoot.\n"
-            "   Step 3 : Press 0 (or Numpad 0 alone) to CONFIRM and SAVE the collection.\n"
-            "   * Cancel : Press Ctrl + 0 again at any time (or '.') to CANCEL creation.\n"
-            "   * Overwrite warning : Red bulldozer 🚜 appears if selecting over an existing collection.\n"
-            "Ctrl + Numpad 1 to 9 : Associate current image's Collection to loop slot 1-9 & play it.\n"
-            "Numpad 1 to 9 : Play or switch to any saved loop / collection (1 to 9).\n"
-            "Numpad . (or Delete) : Exit active loop / Collection playback.\n\n"
+            "=== Image & Video Collections ===\n"
+            "On the first image or video, press Ctrl + 0 (or Ctrl + Numpad 0).\n"
+            "Go to the last file of the same type and press 0 (or Numpad 0) to save the collection.\n"
+            "The collection includes files of that type within the selected range.\n"
+            "Press Ctrl + 0 again or Numpad . to cancel. The red bulldozer 🚜 marks an overlap.\n"
+            "From any file in the collection, press Ctrl + 1–9 (top row or numpad) to assign it and play it.\n\n"
             
             "=== Misc ===\n"
             "I : Invert image colors (negative)\n"
@@ -383,6 +380,8 @@ class UI:
         """Masque et supprime tous les indicateurs visuels de création de collection."""
         self._col_indicator_active = False
         self._col_indicator_overwrite = False
+        if self._col_video_indicator is not None:
+            self._col_video_indicator.place_forget()
         try:
             self.canvas.delete("col_indicator")
         except Exception:
@@ -397,6 +396,20 @@ class UI:
 
         if not getattr(self, "_col_indicator_active", False):
             return
+
+        # Les éléments du canvas sont derrière la fenêtre native de VLC.
+        if self.root.liste.is_current_video():
+            if self._col_video_indicator is None:
+                self._col_video_indicator = tk.Label(
+                    self.root, bg="#000000", fg="#ef4444", font=("Segoe UI Emoji", 14), cursor="none",
+                )
+            indicator = self._col_video_indicator
+            indicator.configure(text="🚜  🔴" if self._col_indicator_overwrite else "🔴")
+            indicator.place(in_=self.canvas, relx=1, rely=1, x=-20, y=-20, anchor="se")
+            indicator.lift()
+            return
+        if self._col_video_indicator is not None:
+            self._col_video_indicator.place_forget()
 
         cw = max(1, self.canvas.winfo_width())
         ch = max(1, self.canvas.winfo_height())

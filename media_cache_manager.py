@@ -24,7 +24,6 @@ class MediaCacheManager:
         self._lock = threading.Lock()
         self.active_paths = set()
         self._video_cache = OrderedDict()
-        self._video_durations = {}
 
         # Worker d'arrière-plan unique avec file de tâches
         self._task_queue = queue.Queue()
@@ -40,45 +39,36 @@ class MediaCacheManager:
             return None
 
         path_str = str(path.resolve())
-        is_custom_options = (start_time is not None) or (stop_time is not None)
-        if not is_custom_options:
-            with self._lock:
-                if path_str in self._video_cache:
-                    media = self._video_cache[path_str]
-                    self._video_cache.move_to_end(path_str, last=True)
-                    return media
-
-        opts = [
-            ":file-caching=300",
-            ":network-caching=300",
-            ":no-sub-autodetect-file",
-            ":input-repeat=65535"
-        ]
+        key = (path_str, loop)
+        opts = [":file-caching=300", ":network-caching=300", ":no-sub-autodetect-file"]
+        if loop:
+            opts.append(":input-repeat=65535")
         if start_time is not None and start_time >= 0:
             opts.append(f":start-time={start_time:.3f}")
         if stop_time is not None and stop_time > 0:
             opts.append(f":stop-time={stop_time:.3f}")
 
         try:
-            media = self.vh.vlc_instance.media_new(str(path), *opts)
-            if not is_custom_options:
-                with self._lock:
-                    self._video_cache[path_str] = media
-                    self._video_cache.move_to_end(path_str, last=True)
-                    while len(self._video_cache) > self.max_video_cache:
-                        old_path_str, old_media = self._video_cache.popitem(last=False)
-                        cur_p = getattr(self.vh, "current_path", None)
-                        is_active = (old_path_str in self.active_paths) or (cur_p and str(cur_p.resolve()) == old_path_str)
-                        if not is_active:
-                            try:
-                                old_media.release()
-                            except Exception:
-                                pass
-            return media
+            if start_time is not None or stop_time is not None:
+                return self.vh.vlc_instance.media_new(path_str, *opts)
+
+            with self._lock:
+                if key in self._video_cache:
+                    self._video_cache.move_to_end(key)
+                    return self._video_cache[key]
+
+                media = self.vh.vlc_instance.media_new(path_str, *opts)
+                self._video_cache[key] = media
+                if len(self._video_cache) > self.max_video_cache:
+                    (old_path, _), old_media = self._video_cache.popitem(last=False)
+                    cur_p = self.vh.current_path
+                    if old_path not in self.active_paths and (not cur_p or str(cur_p.resolve()) != old_path):
+                        old_media.release()
+                return media
         except Exception:
             return self.vh.vlc_instance.media_new(str(path))
 
-    def update_active_window(self, current_path: Path, window_paths: list = None, previous_path: Path = None, next_path: Path = None):
+    def update_active_window(self, current_path: Path, window_paths: list = None, previous_path: Path = None, next_path: Path = None, *, repeat_videos=True):
         """
         Met à jour la fenêtre active élargie et soumet les médias au worker unique.
         """
@@ -121,7 +111,7 @@ class MediaCacheManager:
                 break
 
         # Envoi des nouvelles tâches au worker unique
-        self._task_queue.put((images_to_prewarm, videos_to_prewarm))
+        self._task_queue.put((images_to_prewarm, videos_to_prewarm, repeat_videos))
 
     def preload_sublist(self, sublist_paths: list):
         """
@@ -155,7 +145,7 @@ class MediaCacheManager:
                 else:
                     images.append(p)
 
-        self._task_queue.put((images, videos))
+        self._task_queue.put((images, videos, True))
 
     def _worker_loop(self):
         """Boucle de travail unique en arrière-plan : précharge images et vidéos de manière séquentielle."""
@@ -165,7 +155,7 @@ class MediaCacheManager:
                 if task is None:
                     break
 
-                images_to_prewarm, videos_to_prewarm = task
+                images_to_prewarm, videos_to_prewarm, repeat_videos = task
 
                 # 1. Préchargement images PIL
                 if images_to_prewarm and hasattr(self.ih, 'cache'):
@@ -177,34 +167,7 @@ class MediaCacheManager:
                 # 2. Pré-instanciation sécurisée des descripteurs VLC
                 for p in videos_to_prewarm:
                     try:
-                        p_str = str(p.resolve())
-                        with self._lock:
-                            if p_str in self._video_cache:
-                                continue
-
-                        media = self.vh.vlc_instance.media_new(
-                            str(p),
-                            ":file-caching=300",
-                            ":network-caching=300",
-                            ":no-sub-autodetect-file",
-                            ":input-repeat=65535"
-                        )
-                        dur = media.get_duration()
-                        if dur > 0:
-                            self._video_durations[p_str] = dur / 1000.0
-
-                        with self._lock:
-                            self._video_cache[p_str] = media
-                            self._video_cache.move_to_end(p_str, last=True)
-                            while len(self._video_cache) > self.max_video_cache:
-                                old_path_str, old_media = self._video_cache.popitem(last=False)
-                                cur_p = getattr(self.vh, "current_path", None)
-                                is_active = (old_path_str in self.active_paths) or (cur_p and str(cur_p.resolve()) == old_path_str)
-                                if not is_active:
-                                    try:
-                                        old_media.release()
-                                    except Exception:
-                                        pass
+                        self.get_vlc_media(p, loop=repeat_videos)
                     except Exception:
                         pass
 
@@ -224,11 +187,10 @@ class MediaCacheManager:
             self.active_paths.clear()
             cur_p = getattr(self.vh, "current_path", None)
             cur_p_str = str(cur_p.resolve()) if cur_p else None
-            for p_str, media in self._video_cache.items():
+            for (p_str, _), media in self._video_cache.items():
                 if p_str != cur_p_str:
                     try:
                         media.release()
                     except Exception:
                         pass
             self._video_cache.clear()
-            self._video_durations.clear()

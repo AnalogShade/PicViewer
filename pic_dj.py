@@ -81,50 +81,40 @@ class PicDj(TkinterDnD.Tk):
         if not path:
             return
 
+        file_loop = self.eh.file_loop_active
         # Notification du MediaCacheManager pour la fenêtre élargie
         try:
             window_paths = self.eh.obtenir_fenetre_prechargement_elargie()
             prev_p, next_p = self.eh.obtenir_chemins_fenetre_active()
-            self.mcm.update_active_window(path, window_paths=window_paths, previous_path=prev_p, next_path=next_p)
+            self.mcm.update_active_window(
+                path, window_paths=window_paths, previous_path=prev_p, next_path=next_p,
+                repeat_videos=not file_loop,
+            )
         except Exception:
             pass
 
         try:
-            if self.vh.is_video_file(path):
-                # Nettoyer tout timer diaporama résiduel (ex: venant d'une image précédente)
-                if hasattr(self, 'eh') and not getattr(self.eh, 'audio_sync_active', False):
-                    if getattr(self.eh, "play_after_id", None) is not None:
-                        try:
-                            self.after_cancel(self.eh.play_after_id)
-                        except Exception:
-                            pass
-                        self.eh.play_after_id = None
-                self.vh.charger_video(path)
-                if not from_slideshow and self.liste.play_mode and hasattr(self, 'eh') and getattr(self.eh, 'audio_sync_active', False):
-                    self.eh._reset_play_timer()
+            is_video = self.vh.is_video_file(path)
+            if is_video:
+                self.vh.charger_video(path, start_paused=file_loop and not self.liste.play_mode)
             else:
                 self.vh.fermer()
                 self.ih.charger(path)
                 if self.inversion_colors_active:
                     self.ih.invert_colors()
                 self.ui.render_fit()
-                if hasattr(self, 'eh') and getattr(self.eh, 'collection_recording', False):
-                    self.eh._update_collection_ui_indicators()
-                elif hasattr(self, 'eh') and getattr(self.eh, 'active_loop_key', None) is not None:
-                    # Titre maintenu par la boucle ou collection active en cours de lecture
-                    pass
-                elif hasattr(self, 'eh') and hasattr(self.eh, 'get_collection_info_for_path'):
-                    is_in_col, col_id, col_count, ps_has_col, ps_count = self.eh.get_collection_info_for_path(path)
-                    if is_in_col:
-                        self.title(f"PicDj — {path.name}  📁 [Collection : {col_count} photos | Ctrl+1..9]")
-                    elif ps_has_col:
-                        self.title(f"PicDj — {path.name}  ⚠️ [Photoshoot dans une collection ({ps_count} photos), mais cette photo n'y est pas]")
-                    else:
-                        self.title(f"PicDj — {path.name}")
+            if self.eh.collection_recording:
+                self.eh._update_collection_ui_indicators()
+            elif not is_video and self.eh.active_loop_key is None:
+                is_in_col, _, col_count, ps_has_col, ps_count = self.eh.get_collection_info_for_path(path)
+                if is_in_col:
+                    self.title(f"PicDj — {path.name}  📁 [Collection : {col_count} photos | Ctrl+1..9]")
+                elif ps_has_col:
+                    self.title(f"PicDj — {path.name}  ⚠️ [Photoshoot dans une collection ({ps_count} photos), mais cette photo n'y est pas]")
                 else:
                     self.title(f"PicDj — {path.name}")
-                if not from_slideshow and self.liste.play_mode and hasattr(self, 'eh') and self.eh:
-                    self.eh._reset_play_timer()
+            if not from_slideshow:
+                self.eh._reset_play_timer()
         except Exception as e:
             self.title(f"Erreur : {e}")
 
