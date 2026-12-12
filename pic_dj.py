@@ -96,6 +96,8 @@ class PicDj(TkinterDnD.Tk):
         try:
             is_video = self.vh.is_video_file(path)
             if is_video:
+                if not file_loop and self.eh.ping_pong_active and (self.vh.loop_entire_video or self.eh.active_loop_key is not None):
+                    self.vh.ping_pong_active = True
                 self.vh.charger_video(path, start_paused=file_loop and not self.liste.play_mode)
             else:
                 self.vh.fermer()

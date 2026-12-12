@@ -559,6 +559,8 @@ class EventHandler:
             return "break"
 
         self.all_loops_active = not self.all_loops_active
+        self._random_lookahead = []
+        self._next_random_index = None
         state = "ACTIVÉ 🔄" if self.all_loops_active else "DÉSACTIVÉ ⏹️"
         self.root.title(f"PicDj — Mode toutes les boucles {state}")
         return "break"
@@ -841,6 +843,11 @@ class EventHandler:
             return
 
         if self.active_loop_key is not None or (self.vh and self.vh.ping_pong_active):
+            return
+
+        if self.vh and self.vh.loop_entire_video:
+            if not getattr(self.vh, "is_playing", False):
+                self.vh.start_playback()
             return
 
         # Passer au média suivant (séquentiel ou aléatoire selon random_play)
@@ -1269,21 +1276,12 @@ class EventHandler:
 
 
     def toggle_random_play(self, event=None):
-        single_video_repeat = (
-            self.active_loop_key is None and self.vh and self.liste.is_current_video()
-            and (self.vh.loop_entire_video or self.vh.ping_pong_active)
-        )
-        self.liste.random_play = bool(single_video_repeat) or not self.liste.random_play
+        self.liste.random_play = not self.liste.random_play
         self._random_lookahead = []
         self._next_random_index = None
-        if single_video_repeat:
-            self.vh.loop_entire_video = False
-            self.vh.set_ping_pong(False)
+        # Si on active le mode random, on sature le sens de lecture à "Normal" (forward)
         if self.liste.random_play:
             self.liste.reverse_play = False
-            if self.active_loop_key is None:
-                self.ping_pong_active = False
-                self._pre_ping_pong_reverse = None
 
         mode = "aléatoire" if self.liste.random_play else "séquentiel"
         self.root.title(f"PicDj — Mode {mode}")
