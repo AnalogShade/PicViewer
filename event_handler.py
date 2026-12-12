@@ -769,6 +769,24 @@ class EventHandler:
         next_path = self.liste.image_list[next_idx] if 0 <= next_idx < total else None
         return prev_path, next_path
 
+    def pingpong_neighbors(self):
+        """Priorité aux deux commandes manuelles, sans consommer le tirage."""
+        paths = self.liste.image_list
+        cur = self.liste.current_index
+        if not 0 <= cur < len(paths) or self.file_loop_active:
+            return []
+        if self.liste.random_play:
+            self._ensure_random_lookahead()
+            ahead = self._random_lookahead
+            prev = self.liste.previous_index
+            if prev == cur or not 0 <= prev < len(paths):
+                prev = (cur - 1) % len(paths)
+            indices = [*ahead[:1], prev, *ahead[1:4]]
+        else:
+            indices = [(cur + step) % len(paths) for step in (1, -1, 2, -2, 3, 4)]
+        return list(dict.fromkeys(paths[i] for i in indices if 0 <= i < len(paths)
+                                  and paths[i] != paths[cur] and self.liste.is_video_path(paths[i])))
+
     def obtenir_fenetre_prechargement_elargie(self, lookahead=4, lookbehind=2):
         """
         Calcule une liste ordonnée de chemins à précharger (avant et arrière)
@@ -1283,6 +1301,8 @@ class EventHandler:
         if self.liste.random_play:
             self.liste.reverse_play = False
 
+        if self.vh and self.vh.ping_pong_active:
+            self.vh.refresh_pingpong_neighbors()
         mode = "aléatoire" if self.liste.random_play else "séquentiel"
         self.root.title(f"PicDj — Mode {mode}")
 

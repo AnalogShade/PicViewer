@@ -6,7 +6,7 @@ from concurrent.futures import Future
 from pathlib import Path
 
 from video_audio import VideoAudioOutput
-from video_pingpong import PingPongStream, pingpong_cache_path, prepare_pingpong_clip
+from video_pingpong import PingPongStream, pingpong_cache_path, prepare_pingpong_clip, prefetch_clip
 
 
 class VideoHandler:
@@ -52,6 +52,9 @@ class VideoHandler:
         self._pingpong_clip = None
         self._pingpong_stream = None
         self._pingpong_jobs = {}
+        self._prefetch_job = None
+        self._prefetch_after = None
+        self._neighbors = []
         self._pingpong_after_id = None
         self._cache_dir = Path(tempfile.gettempdir()) / "picdj_video_cache"
         try:
@@ -128,6 +131,18 @@ class VideoHandler:
                 self.player.set_hwnd(hwnd)
                 self._current_hwnd = hwnd
 
+            if (self.ping_pong_active and resume_time is None and not self._file_loop_active
+                    and s_t is None and e_t is None):
+                clip = self._ready_clip(path, s_t, e_t)
+                if clip is not None:
+                    self._pingpong_clip = clip
+                    self.duration = clip.source_duration or self.duration or clip.period / 2
+                    self.is_playing = True
+                    self.is_paused = start_paused
+                    self._load_pingpong_media(already_stopped=True)
+                    print(f"[VideoHandler VLC] Direct : {path.name} (PingPong={self.ping_pong_active})")
+                    return
+
             # 4. Récupérer le média avec les options natives de boucle / streaming
             media = None
             if not start_paused and hasattr(self.root, "mcm") and self.root.mcm:
@@ -186,29 +201,78 @@ class VideoHandler:
         except Exception as e:
             print(f"[VideoHandler VLC] Erreur chargement : {e}")
 
+    def _ready_clip(self, path, start, stop):
+        try:
+            key = pingpong_cache_path(self._cache_dir, path, start, stop)
+            job = self._pingpong_jobs.get(key)
+            if job and job.done() and not job.exception() and key.is_file():
+                return job.result()
+        except OSError:
+            pass
+        return None
+
+    def refresh_pingpong_neighbors(self):
+        self._cancel_prefetch()
+        eh = getattr(self.root, "eh", None)
+        if (not self.ping_pong_active or self._pingpong_stream is None
+                or self.loop_start_time is not None or self.loop_end_time is not None
+                or not hasattr(eh, "pingpong_neighbors")):
+            return
+        self._neighbors = eh.pingpong_neighbors()
+        self._prefetch_after = self.root.after(250, self._prefetch_next)
+
+    def _cancel_prefetch(self):
+        if self._prefetch_after is not None:
+            self.root.after_cancel(self._prefetch_after)
+            self._prefetch_after = None
+        self._neighbors = []
+
+    def _prefetch_next(self):
+        self._prefetch_after = None
+        if not self._neighbors or not self.is_playing:
+            return
+        if self._prefetch_job is None or self._prefetch_job.done():
+            path = self._neighbors.pop(0)
+            try:
+                self._prefetch_job = self._clip_job(path, None, None, speculative=True)
+            except OSError:
+                pass
+        if self._neighbors:
+            self._prefetch_after = self.root.after(100, self._prefetch_next)
+
+    def _clip_job(self, path, start_time, stop_time, *, speculative=False):
+        cache_path = pingpong_cache_path(self._cache_dir, path, start_time, stop_time)
+        job = self._pingpong_jobs.get(cache_path)
+        if job and (not job.done() or (not job.exception() and job.result() and cache_path.is_file())):
+            return job
+        # Ne conserver que les métadonnées récentes et les rendus en cours.
+        for key, old in list(self._pingpong_jobs.items()):
+            if len(self._pingpong_jobs) < 12:
+                break
+            if old.done():
+                del self._pingpong_jobs[key]
+        job = Future()
+        self._pingpong_jobs[cache_path] = job
+
+        def render():
+            try:
+                if speculative:
+                    job.set_result(prefetch_clip(path, cache_path))
+                else:
+                    job.set_result(prepare_pingpong_clip(path, start_time, stop_time, cache_path))
+            except Exception as error:
+                job.set_exception(error)
+
+        threading.Thread(target=render, daemon=True).start()
+        return job
+
     def _prepare_pingpong_video(self, path, start_time=None, stop_time=None):
         self._cancel_pingpong_preparation()
         try:
-            cache_path = pingpong_cache_path(self._cache_dir, path, start_time, stop_time)
+            job = self._clip_job(path, start_time, stop_time)
         except OSError as error:
             self._pingpong_error(error)
             return
-
-        self._pingpong_jobs = {
-            key: job for key, job in self._pingpong_jobs.items() if not job.done()
-        }
-        job = self._pingpong_jobs.get(cache_path)
-        if job is None:
-            job = Future()
-            self._pingpong_jobs[cache_path] = job
-
-            def render():
-                try:
-                    job.set_result(prepare_pingpong_clip(path, start_time, stop_time, cache_path))
-                except Exception as error:
-                    job.set_exception(error)
-
-            threading.Thread(target=render, daemon=True).start()
 
         self._pingpong_after_id = self.root.after(50, self._check_pingpong_preparation, job)
 
@@ -218,6 +282,9 @@ class VideoHandler:
             self._pingpong_after_id = self.root.after(50, self._check_pingpong_preparation, job)
             return
         try:
+            if job is self._prefetch_job and (job.exception() or job.result() is None):
+                self._prepare_pingpong_video(self.current_path, self.loop_start_time, self.loop_end_time)
+                return
             self._pingpong_clip = job.result()
         except Exception as error:
             self._pingpong_error(error)
@@ -226,16 +293,18 @@ class VideoHandler:
             self._load_pingpong_media()
 
     def _cancel_pingpong_preparation(self):
+        self._cancel_prefetch()
         if self._pingpong_after_id is not None:
             self.root.after_cancel(self._pingpong_after_id)
             self._pingpong_after_id = None
         self._pingpong_clip = None
 
-    def _load_pingpong_media(self, source_time=None):
+    def _load_pingpong_media(self, source_time=None, *, already_stopped=False):
         if source_time is None:
             source_time = self.current_time
         try:
-            self._stop_player()
+            if not already_stopped:
+                self._stop_player()
             self._pingpong_stream = PingPongStream(
                 self.vlc_instance, self._pingpong_clip, source_time, self.is_paused,
             )
@@ -249,6 +318,7 @@ class VideoHandler:
             self._pingpong_error(error, restore=True)
             return
 
+        self.refresh_pingpong_neighbors()
         self.current_time = self._pingpong_clip.start + self._pingpong_stream.phase
         self.video_direction = 1
         self._planifier_neutralisation()

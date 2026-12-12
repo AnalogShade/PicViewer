@@ -6,6 +6,7 @@ from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -24,6 +25,7 @@ class PingPongClip:
     frame_rate: Fraction
     period: float
     has_audio: bool
+    source_duration: float = 0.0
 
 
 def pingpong_cache_path(cache_dir, source, start, stop):
@@ -104,6 +106,16 @@ def _visible_frame_range(source_args, normalize):
     if black_start == 0:
         return 0, None
     return first_visible, black_start
+
+
+def prefetch_clip(path, cache_path):
+    """Limiter les rendus spéculatifs aux clips courts et aux disques non saturés."""
+    video = next(s for s in _probe(path)["streams"] if s["codec_type"] == "video")
+    duration = float(_stream_duration(video))
+    if not cache_path.exists() and (duration > 10 or shutil.disk_usage(cache_path.parent).free < 2**30):
+        return None
+    clip = prepare_pingpong_clip(path, None, None, cache_path)
+    return replace(clip, source_duration=duration)
 
 
 def prepare_pingpong_clip(path, start, stop, cache_path):
